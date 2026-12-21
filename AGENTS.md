@@ -31,3 +31,12 @@ puts a commit on staging-ball-knowledge.sprimate.com. The GitHub Pages workflow 
   `ml/cache/` (dataset, trained models) is gitignored and rebuilt by the scripts.
 - Docker here is rootless: run containers that write into the repo with `-u 0` (root in the container is `agent` on
   the host). `-u 1000:1000` maps to a subordinate uid and can't write to the worktree.
+
+## UI and mobile validation (`e2e/`)
+- The game UI is mobile-first: app shell in `src/main.ts` (rendering + wiring; game-logic block `draftPlayer`…`draftRuleText`
+  is unchanged gameplay), helpers in `src/ui/`, styles in `src/styles.css`. Primary action lives in the always-visible
+  bottom bar; secondary controls (seed, handicap, difficulty, restart) are in the settings sheet.
+- Before shipping any UI change run `e2e/run.sh` (README in `e2e/`): Playwright plays the full game to the champion screen
+  on 20 phone/tablet/desktop profiles (chromium + webkit) and fails on zoom-out, sideways scroll, clipped/covered or
+  offscreen controls and an offscreen primary action. Keep it at 0 FAIL, and look at `e2e/out/<device>/contact.png`.
+  Its selector contract (IDs/data attributes it drives) is listed in `e2e/README.md`; keep those when changing markup.

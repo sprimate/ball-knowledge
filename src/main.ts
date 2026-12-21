@@ -5,6 +5,9 @@ import { loadNBAData, teamAbbr, isNBADataLoaded, getAllDataPlayers, RealPlayer, 
 import { Rng } from "./rng";
 import { simulateSeason, simulateSeasonPossession } from "./sim";
 import { DraftMode, DraftPick, Player, PlayerSeasonLine, Position, Roster, SeasonBoxStats, SeasonRecord, SortKey, Standing, Team } from "./types";
+import { icons } from "./ui/icons";
+import { esc, lastName, ordinal, shortName } from "./ui/format";
+import { captureUi, restoreUi } from "./ui/dom";
 
 type GameState = {
   seed: string;
@@ -146,634 +149,719 @@ function difficultyRank(d: "casual" | "competitive" | "elite"): number {
   return d === "casual" ? 0 : d === "competitive" ? 1 : 2;
 }
 
+// ===========================================================================
+// Presentation layer (mobile-first). Everything below until "Game logic" only
+// renders state and wires DOM events to the unchanged state transitions.
+// ===========================================================================
+
+type Difficulty = "casual" | "competitive" | "elite";
+
+/** Pure UI state: never read by game logic. */
+const ui = {
+  settingsOpen: false,
+  focusPos: null as Position | null,
+  tlRosters: false,
+  simPlayed: 0,
+  simTotal: 0,
+  openKeys: new Set<string>(),
+};
+let nextOpenKeys = new Set<string>();
+
+/** Returns " is-entering" the first render an overlay appears, so open animations don't replay on re-render. */
+function entering(key: string): string {
+  nextOpenKeys.add(key);
+  return ui.openKeys.has(key) ? "" : " is-entering";
+}
+
+const DIFF_INFO: Record<Difficulty, { name: string; tag: string; desc: string }> = {
+  casual: { name: "Casual", tag: "Stats + OVR", desc: "See player stats and OVR ratings. Best for learning the game." },
+  competitive: { name: "Competitive", tag: "Stats only", desc: "Stats visible, OVR hidden. You know the numbers but not the score." },
+  elite: { name: "Elite", tag: "Blind", desc: "Nothing shown. Build your roster completely blind." },
+};
+
+const LEAGUE_SHORT = ["G-League", "NBA", "All-Star", "HOF", "GOAT"];
+
 function render(): void {
   const app = document.querySelector<HTMLDivElement>("#app");
   if (!app) return;
-
+  const snap = captureUi(app);
+  nextOpenKeys = new Set();
   if (!state.difficultyChosen) {
-    app.innerHTML = `
-      <main class="shell diff-pick-screen">
-        <h1>Ball Knowledge</h1>
-        <p>Choose your difficulty before you start:</p>
-        <div class="diff-pick-cards">
-          <button class="diff-pick-card" data-pick-diff="casual">
-            <span class="diff-pick-name">Casual</span>
-            <span class="diff-pick-desc">See player stats and OVR ratings. Best for learning the game.</span>
-          </button>
-          <button class="diff-pick-card" data-pick-diff="competitive">
-            <span class="diff-pick-name">Competitive</span>
-            <span class="diff-pick-desc">Stats visible, OVR hidden. You know the numbers but not the score.</span>
-          </button>
-          <button class="diff-pick-card" data-pick-diff="elite">
-            <span class="diff-pick-name">Elite</span>
-            <span class="diff-pick-desc">Nothing shown. Build your roster completely blind.</span>
-          </button>
-        </div>
-      </main>
-    `;
-    document.querySelectorAll<HTMLButtonElement>("[data-pick-diff]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const d = btn.dataset.pickDiff as "casual" | "competitive" | "elite";
-        state.difficulty = d;
-        state.lowestDifficulty = d;
-        state.difficultyChosen = true;
-        localStorage.setItem("difficulty", d);
-        render();
-      });
-    });
+    app.innerHTML = renderDifficultyPick();
+    ui.openKeys = nextOpenKeys;
+    wireDifficultyPick();
+    restoreUi(app, snap);
     return;
   }
-  const league = LEAGUES[state.leagueIndex];
-  const userRank = rankForTeam("user");
-  app.innerHTML = `
-    <main class="shell">
-      <section class="topbar">
-        <div>
-          <h1>Ball Knowledge</h1>
-          <p>${state.completed ? `GOAT status achieved in ${state.seasonYear - 1} seasons.` : state.status}</p>
-        </div>
-        <div class="meta">
-          <span id="timer-display" class="timer-display">${formatTimer(getTimerMs())}</span>
-          <span>Seed <b>${state.seed}</b></span>
-          <label class="multiplier-label">Handicap <input id="multiplier" type="number" value="${state.multiplier}" step="1" min="0" /></label>
-          <div class="difficulty-toggle">
-            <button class="diff-btn ${state.difficulty === "casual" ? "diff-active" : ""}" data-diff="casual" title="Stats and OVR shown.">Casual</button>
-            <button class="diff-btn ${state.difficulty === "competitive" ? "diff-active" : ""}" data-diff="competitive" title="Stats shown. OVR hidden.">Competitive</button>
-            <button class="diff-btn ${state.difficulty === "elite" ? "diff-active" : ""}" data-diff="elite" title="Stats and OVR hidden.">Elite</button>
-          </div>
-        </div>
-        <div class="actions">
-          <a id="restart-same" class="btn" href="?seed=${state.seed}">Restart Same</a>
-          <a id="restart-new" class="btn" href="${location.pathname}">New Seed</a>
-          <button id="help-btn" class="help-btn" title="How to play">?</button>
-        </div>
-      </section>
-
-      <section class="layout ${state.viewMode === "data" ? "standings" : state.viewMode}">
-        ${state.viewMode === "data" ? renderDataView() : ""}
-        <div class="panel roster-panel">
-          <div class="panel-head roster-head">
-            <div class="roster-head-title">
-              <h2>Your Team</h2>
-              ${(() => {
-                const cost = effectiveRosterCost();
-                const budget = state.budget;
-                const over = cost > budget;
-                return `<span class="budget-badge ${over ? "budget-over" : ""}">Budget ${cost}/${budget}${over ? " OVER" : ""}</span>`;
-              })()}
-              ${(() => {
-                const used = state.pendingPicks.reduce((t, p) => t + p.discount, 0);
-                const available = state.discountPoints - used;
-                return state.discountPoints > 0 ? `<span class="budget-badge">Discounts ${available}/${state.discountPoints}</span>` : "";
-              })()}
-              ${userRank ? `<span class="budget-badge">Rank ${userRank}/${LEAGUES[state.leagueIndex].teams}</span>` : ""}
-              ${state.lastRecord ? `<span class="budget-badge">Record ${state.lastRecord.wins}\u2013${state.lastRecord.losses}</span>` : ""}
-            </div>
-          ${state.viewMode === "draft" ? `<button id="submit-draft" ${canSubmitDraft() ? "" : "disabled"}>Start Season</button>` : ""}
-          ${state.viewMode === "standings" && !state.isSimulating && !state.completed && !state.pendingResult ? `<button id="next-season">Free Agency →</button>` : ""}
-          </div>
-          <div class="slots single-row">${POSITIONS.map((slot) => renderSlot(slot)).join("")}</div>
-        </div>
-
-        <div class="panel draft-panel">
-          <div class="league-ladder">
-            <span class="ladder-season">Season ${state.seasonYear}</span>
-            ${LEAGUES.map((l, i) => {
-              const active = i === state.leagueIndex;
-              return `
-                ${i > 0 ? `<span class="ladder-line"></span>` : ""}
-                <span class="ladder-node ${active ? "ladder-active" : ""}">${l.name}</span>
-              `;
-            }).join("")}
-          </div>
-          <div class="panel-head stage-head">
-            <div class="draft-head-left">
-              <h2>${state.draftMode === "initial" ? "Free Agency" : "Free Agency"}</h2>
-            </div>
-            ${state.draftViewMode === "advanced" ? `
-              <div class="panel-controls">
-                <div class="filters">
-                  ${[1, 2, 3, 4, 5].map((c) => `<button class="filter ${state.costFilter.includes(c) ? "active" : ""}" data-cost-filter="${c}">$${c}</button>`).join("")}
-                </div>
-                <div class="filters">
-                  ${["ALL", ...POSITIONS].map((position) => `<button class="filter ${state.filter === position ? "active" : ""}" data-filter="${position}">${position}</button>`).join("")}
-                </div>
-              </div>
-            ` : ""}
-          </div>
-          ${state.draftMode === "complete"
-            ? `<div class="empty-state">Draft locked. Season is simulating.</div>`
-            : state.draftViewMode === "simple"
-            ? renderSimpleDraft()
-            : renderDraftTable()
-          }
-        </div>
-
-        <div class="panel standings-panel">
-          <div class="panel-head">
-            <h2>${(() => {
-              const pastLeague = state.seasonHistory.length > 0
-                ? state.seasonHistory[state.seasonHistory.length - 1].leagueName
-                : LEAGUES[state.leagueIndex].name;
-              return `${pastLeague} Standings`;
-            })()}</h2>
-          </div>
-          <div class="standings-wrap">
-            ${renderStandings()}
-          </div>
-        </div>
-      </section>
-      ${state.completed && !state.championOverlayDismissed ? renderChampionshipOverlay() : state.pendingResult ? renderSeasonResultOverlay(state.pendingResult) : ""}
-      ${state.teamPopupId ? renderTeamPopup(state.teamPopupId) : ""}
-      ${state.helpOpen ? renderHelpPanel() : ""}
-    </main>
-  `;
+  app.innerHTML = renderApp();
+  ui.openKeys = nextOpenKeys;
   wireEvents();
-  if (state.selectedPlayerId) {
-    const row = document.querySelector<HTMLElement>(`[data-select-player="${state.selectedPlayerId}"]`);
-    row?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }
+  syncActionBarHeight();
+  applyInert(app);
+  restoreUi(app, snap);
 }
 
-function renderSlot(slot: Position): string {
+// ---------------------------------------------------------------------------
+// Difficulty pick
+// ---------------------------------------------------------------------------
+
+function renderDifficultyPick(): string {
+  const last = localStorage.getItem("difficulty");
+  return `
+    <main class="pick-screen" data-scroll-key="pick">
+      <div class="pick-inner">
+        <div class="pick-hero">
+          <span class="logo logo-lg" aria-hidden="true">BK</span>
+          <h1>Ball Knowledge</h1>
+          <p class="tagline">Build a five-man roster from real NBA seasons and climb from the G-League to the GOAT tier.</p>
+        </div>
+        <h2 class="pick-title">Choose your difficulty</h2>
+        <div class="pick-cards">
+          ${(["casual", "competitive", "elite"] as Difficulty[]).map((d) => `
+            <button type="button" class="pick-card pick-${d}" data-pick-diff="${d}">
+              <span class="pick-card-top">
+                <span class="pick-name">${DIFF_INFO[d].name}</span>
+                <span class="pick-tag">${DIFF_INFO[d].tag}</span>
+              </span>
+              <span class="pick-desc">${DIFF_INFO[d].desc}</span>
+              ${last === d ? `<span class="pick-last">Last played</span>` : ""}
+              <span class="pick-go">${icons.arrowRight(18)}</span>
+            </button>
+          `).join("")}
+        </div>
+      </div>
+    </main>
+  `;
+}
+
+function wireDifficultyPick(): void {
+  document.querySelectorAll<HTMLButtonElement>("[data-pick-diff]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const d = btn.dataset.pickDiff as "casual" | "competitive" | "elite";
+      state.difficulty = d;
+      state.lowestDifficulty = d;
+      state.difficultyChosen = true;
+      localStorage.setItem("difficulty", d);
+      render();
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// App shell
+// ---------------------------------------------------------------------------
+
+function renderApp(): string {
+  const detail = renderDetail();
+  const viewClass = state.viewMode === "draft" ? "view-draft" : "view-standings";
+  return `
+    <div class="app ${viewClass} diff-${state.difficulty}">
+      ${renderTopbar()}
+      <main class="content" data-scroll-key="content">
+        <div class="content-inner">
+          ${renderLadder()}
+          ${renderStatus()}
+          <div class="board">
+            ${renderRosterPanel()}
+            ${state.viewMode === "draft" ? renderPoolPanel() : renderStandingsPanel()}
+            ${detail.html}
+          </div>
+        </div>
+      </main>
+      ${renderActionBar()}
+      ${detail.open ? `<div class="sheet-backdrop${entering("detail-backdrop")}" id="detail-backdrop"></div>` : ""}
+      ${state.completed && !state.championOverlayDismissed ? renderChampionshipOverlay() : state.pendingResult ? renderSeasonResultOverlay(state.pendingResult) : ""}
+      ${state.teamPopupId ? renderTeamPopup(state.teamPopupId) : ""}
+      ${ui.settingsOpen ? renderSettings() : ""}
+      ${state.helpOpen ? renderHelpPanel() : ""}
+    </div>
+  `;
+}
+
+function renderTopbar(): string {
+  const league = LEAGUES[state.leagueIndex];
+  return `
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo" aria-hidden="true">BK</span>
+        <div class="brand-text">
+          <span class="brand-name">Ball Knowledge</span>
+          <span class="brand-sub">Season ${state.seasonYear} · ${league.name}</span>
+        </div>
+      </div>
+      <div class="topbar-tools">
+        <span class="top-meta" title="Seed">Seed <b>${esc(state.seed)}</b></span>
+        <span class="top-meta" title="Difficulty">${DIFF_INFO[state.difficulty].name}</span>
+        <span class="timer" title="Run time (paused while help is open)">${icons.clock(16)}<span id="timer-display">${formatTimer(getTimerMs())}</span></span>
+        <button id="help-btn" class="icon-btn" type="button" aria-label="How to play" title="How to play">${icons.help()}</button>
+        <button id="settings-btn" class="icon-btn" type="button" aria-label="Settings" title="Settings" aria-haspopup="dialog" aria-expanded="${ui.settingsOpen}">${icons.gear()}</button>
+      </div>
+    </header>
+  `;
+}
+
+function renderLadder(): string {
+  const idx = state.leagueIndex;
+  return `
+    <nav class="ladder" aria-label="League ladder">
+      <ol>
+        ${LEAGUES.map((l, i) => `
+          <li class="ladder-step${i < idx ? " is-done" : ""}${i === idx ? " is-active" : ""}"${i === idx ? ` aria-current="step"` : ""}>
+            <span class="ladder-dot" aria-hidden="true"></span>
+            <span class="ladder-name"><span class="long">${l.name}</span><span class="short">${LEAGUE_SHORT[i]}</span></span>
+          </li>
+        `).join("")}
+      </ol>
+    </nav>
+  `;
+}
+
+function renderStatus(): string {
+  const text = state.completed ? `GOAT status achieved in ${state.seasonYear - 1} seasons.` : state.status;
+  return `<p class="status${state.isSimulating ? " is-live" : ""}" role="status" aria-live="${state.isSimulating ? "off" : "polite"}">${esc(text)}</p>`;
+}
+
+// ---------------------------------------------------------------------------
+// Roster
+// ---------------------------------------------------------------------------
+
+function renderRosterPanel(): string {
+  const filled = POSITIONS.filter((slot) => projectedRoster()[slot]).length;
+  const sub = state.viewMode === "draft"
+    ? `${filled}/5 filled · tap a slot for options`
+    : "Roster locked for the season";
+  return `
+    <section class="panel roster-panel" aria-labelledby="roster-title">
+      <div class="panel-head">
+        <h2 id="roster-title">Your Team</h2>
+        <span class="panel-sub">${sub}</span>
+      </div>
+      <div class="slots">${POSITIONS.map((slot) => renderSlot(slot)).join("")}</div>
+    </section>
+  `;
+}
+
+function slotCostHtml(player: Player, discount: number): string {
+  if (discount > 0) {
+    return `<s class="cost-was">$${player.cost}</s> <span class="cost-now cost-green">$${Math.max(0, player.cost - discount)}</span>`;
+  }
+  const nat = (player as any).naturalCost;
+  if (nat != null) {
+    const cheaper = player.cost < nat;
+    return `<s class="cost-was">$${nat}</s> <span class="cost-now ${cheaper ? "cost-green" : "cost-red"}">$${player.cost}</span>`;
+  }
+  return `<span class="cost-now">$${player.cost}</span>`;
+}
+
+function slotInfo(slot: Position) {
   const pick = state.pendingPicks.find((item) => item.slot === slot);
   const player = pick?.player ?? state.userRoster[slot];
   const discount = pick?.discount ?? 0;
-  const selectedPlayer = state.selectedPlayerId ? state.draftPool.find((p) => p.id === state.selectedPlayerId) : null;
   const usedDiscounts = state.pendingPicks.reduce((total, item) => total + item.discount, 0);
   const remainingDiscounts = state.discountPoints - usedDiscounts;
-  const canToggleOn = discount === 0 && remainingDiscounts > 0 && pick && pick.player.cost > 0;
-  const showDiscountToggle = pick && state.discountPoints > 0 && (discount > 0 || canToggleOn);
+  const canToggleOn = discount === 0 && remainingDiscounts > 0 && !!pick && pick.player.cost > 0;
+  const showDiscountToggle = !!pick && state.discountPoints > 0 && (discount > 0 || canToggleOn);
   const willReset = !!pick && !!state.userRoster[slot];
-
   // Age Up: available on freeAgency (not initial), not yet used this period,
   // player has a next season in dataset, and the slot isn't already pending replacement.
   const rosterPlayer = state.userRoster[slot];
   const rp = rosterPlayer as unknown as RealPlayer;
   const canAgeUp = state.draftMode === "freeAgency"
     && state.viewMode === "draft"
-    && !state.agedUpSlots.has(slot)     // not already aged up this period
-    && !pick                            // no pending replacement for this slot
+    && !state.agedUpSlots.has(slot)
+    && !pick
     && !!rosterPlayer
     && !!rp.bbrefId
     && !!getNextSeasonPlayer(rp, rosterPlayer.cost);
+  return { pick, player, discount, showDiscountToggle, willReset, canAgeUp };
+}
 
+function renderSlot(slot: Position): string {
+  const { pick, player, discount, showDiscountToggle, canAgeUp } = slotInfo(slot);
+  const selectedPlayer = state.viewMode === "draft" && state.selectedPlayerId ? state.draftPool.find((p) => p.id === state.selectedPlayerId) : null;
+  const eligible = !!selectedPlayer && selectedPlayer.positions.includes(slot) && state.draftMode !== "complete";
   const isSlotSelected = state.selectedRosterSlot === slot;
-  // Show a Replace button when a pool player is selected and can fill this slot
-  const canReplace = !!selectedPlayer && selectedPlayer.positions.includes(slot) && state.draftMode !== "complete";
-
+  const rp = player as unknown as RealPlayer | null;
+  const flags: string[] = [];
+  if (pick) flags.push(`<span class="flag flag-new" title="New signing (not locked in yet)">New</span>`);
+  if (discount > 0) flags.push(`<span class="flag flag-disc" title="Discount applied">−$${discount}</span>`);
+  else if (showDiscountToggle) flags.push(`<span class="flag flag-disc-avail" title="Discount available">${icons.tag(12)}</span>`);
+  if (state.agedUpSlots.has(slot)) flags.push(`<span class="flag flag-aged" title="Aged up this offseason">Aged</span>`);
+  else if (canAgeUp) flags.push(`<span class="flag flag-age" title="Age Up available">${icons.arrowUp(12)}</span>`);
+  const classes = [
+    "slot",
+    player ? "is-filled" : "is-empty",
+    pick ? "is-pending" : "",
+    isSlotSelected ? "is-selected" : "",
+    eligible ? "is-eligible" : "",
+    ui.focusPos === slot ? "is-focus" : "",
+  ].filter(Boolean).join(" ");
+  const label = player ? `${slot}: ${player.fullName}, $${Math.max(0, player.cost - discount)}` : `${slot}: open slot`;
   return `
-    <div class="slot ${player ? "slot-occupied" : ""} ${isSlotSelected ? "slot-selected" : ""}" data-slot-click="${slot}">
-      <div class="slot-title">${slot}</div>
-      ${
-        player
-          ? `<div class="slot-player">
-              <b>${seasonLabel(player.seasonYear)} ${player.fullName}${(player as unknown as RealPlayer).age != null ? ` (${(player as unknown as RealPlayer).age})` : ""}</b>
-              <span>${player.positions.join("/")}${state.difficulty === "casual" ? ` | ${player.normalizedRating} OVR` : ""} | ${discount > 0 ? `<span class="slot-cost-original">$${player.cost}</span> <span class="slot-cost-final">$${Math.max(0, player.cost - discount)}</span>` : (() => {
-                const nat = (player as any).naturalCost;
-                if (nat != null) {
-                  const cheaper = player.cost < nat;
-                  return `<span class="slot-cost-original">$${nat}</span> <span class="slot-cost-final ${cheaper ? 'cost-green' : 'cost-red'}">$${player.cost}</span>`;
-                }
-                return `<span class="slot-cost-final">$${player.cost}</span>`;
-              })()}</span>
-              <div class="discount-row">
-                ${pick && showDiscountToggle ? `<button data-toggle-discount="${slot}">${discount > 0 ? "Remove Discount" : "Apply Discount"}</button>` : ""}
-                ${pick ? `<button data-clear-slot="${slot}">${willReset ? "Reset" : "Clear"}</button>` : ""}
-                ${canReplace ? `<button data-replace-slot="${slot}" class="replace-btn">Replace</button>` : ""}
-                ${canAgeUp ? `<button data-age-up="${slot}" class="age-up-btn">Age Up ➡</button>` : ""}
-              </div>
-            </div>`
-          : `<div class="slot-player slot-empty-assign">
-              <span class="empty">Open slot</span>
-              ${canReplace ? `<div class="discount-row"><button data-replace-slot="${slot}" class="replace-btn">Assign</button></div>` : ""}
-            </div>`
-      }
-    </div>
+    <button type="button" class="${classes}" data-slot-click="${slot}" aria-label="${esc(label)}" aria-pressed="${isSlotSelected}">
+      <span class="slot-pos">${slot}</span>
+      ${player
+        ? `<span class="slot-body">
+            <span class="slot-name"><span class="name-last">${esc(lastName(player.fullName))}</span><span class="name-full">${esc(player.fullName)}</span></span>
+            <span class="slot-meta"><span class="slot-season">${seasonLabel(player.seasonYear)}${rp?.age != null ? `<span class="slot-age"> · ${rp.age}</span>` : ""}</span><span class="slot-cost">${slotCostHtml(player, discount)}</span>${state.difficulty === "casual" ? `<span class="slot-ovr">${player.normalizedRating}</span>` : ""}</span>
+          </span>`
+        : `<span class="slot-body"><span class="slot-empty">${eligible ? "Assign here" : "Open"}</span></span>`}
+      ${flags.length ? `<span class="slot-flags">${flags.join("")}</span>` : ""}
+    </button>
   `;
 }
 
-function renderSimpleDraft(): string {
-  // The "selected" player can be from the draft pool OR from the user's existing roster.
-  const selectedFromPool = state.selectedPlayerId
-    ? state.draftPool.find((p) => p.id === state.selectedPlayerId) ?? null
-    : null;
-  const selectedFromRoster = state.selectedRosterSlot
-    ? (state.pendingPicks.find((pk) => pk.slot === state.selectedRosterSlot)?.player
-      ?? state.userRoster[state.selectedRosterSlot])
-    : null;
-  const selectedPlayer = selectedFromPool ?? null;
+// ---------------------------------------------------------------------------
+// Free agency pool (5 x 5 grid: cost rows x positions)
+// ---------------------------------------------------------------------------
 
-  const posHeaders = POSITIONS.map((p) => `<div class="sg-pos-header">${p}</div>`).join("");
+/** Effective roster cost if `player` were assigned to `slot` (mirrors draftPlayer + effectiveRosterCost, no mutation). */
+function costIfAssigned(player: Player, slot: Position): number {
+  const picks: DraftPick[] = state.pendingPicks
+    .filter((pick) => pick.slot !== slot && pick.player.id !== player.id)
+    .concat([{ slot, player, discount: 0 }]);
+  const roster = { ...state.userRoster };
+  for (const pick of picks) roster[pick.slot] = pick.player;
+  const discounts = new Map(picks.map((pick) => [pick.player.id, pick.discount]));
+  return Object.values(roster).reduce((total, p) => p ? total + Math.max(0, p.cost - (discounts.get(p.id) ?? 0)) : total, 0);
+}
+
+function renderPoolPanel(): string {
+  const locked = state.draftMode === "complete";
+  return `
+    <section class="panel pool-panel" aria-labelledby="pool-title">
+      <div class="panel-head">
+        <h2 id="pool-title">Free Agency</h2>
+        <span class="panel-sub">Tap a player to view &amp; sign</span>
+      </div>
+      ${locked ? `<div class="empty-state">Draft locked. Season is simulating.</div>` : renderPoolGrid()}
+      <p class="pool-note">${draftRuleText()}</p>
+    </section>
+  `;
+}
+
+function renderPoolGrid(): string {
+  const colHeads = POSITIONS.map((p) => `<div class="pool-head${ui.focusPos === p ? " is-focus" : ""}" role="columnheader">${p}</div>`).join("");
   const rows = [5, 4, 3, 2, 1].map((cost) => {
     const cells = POSITIONS.map((pos) => {
       const player = state.draftPool.find((p) => p.positions[0] === pos && p.cost === cost);
-      if (!player) return `<div class="sg-cell sg-empty">—</div>`;
+      const focus = ui.focusPos === pos ? " is-focus" : "";
+      if (!player) return `<div class="cell cell-empty${focus}" role="gridcell" aria-label="No player">—</div>`;
       const isSelected = state.selectedPlayerId === player.id;
-      const isAssigned = state.pendingPicks.some((pk) => pk.player.id === player.id);
-      const rp = player as unknown as import("./nbaLoader").RealPlayer;
-      const ageStr = rp.age != null ? ` (${rp.age})` : "";
-      const ovrStr = state.difficulty === "casual" ? ` <span class="sg-ovr">(${player.normalizedRating} OVR)</span>` : "";
-      return `<div class="sg-cell${isSelected ? " sg-selected" : ""}${isAssigned ? " sg-assigned" : ""}" data-select-player="${player.id}"><span class="sg-year">${seasonLabel(player.seasonYear)}${ageStr}</span><span class="sg-name">${player.fullName}${ovrStr}</span></div>`;
+      const assigned = state.pendingPicks.find((pk) => pk.player.id === player.id);
+      const over = !assigned && costIfAssigned(player, pos) > state.budget;
+      const rp = player as unknown as RealPlayer;
+      const cls = [
+        "cell",
+        isSelected ? "is-selected" : "",
+        assigned ? "is-assigned" : "",
+        over ? "is-over" : "",
+      ].filter(Boolean).join(" ") + focus;
+      const label = `${player.fullName}, ${seasonLabel(player.seasonYear)}, ${player.positions.join("/")}, $${cost}${over ? ", over budget" : ""}${assigned ? `, signed at ${assigned.slot}` : ""}`;
+      return `
+        <button type="button" class="${cls}" role="gridcell" data-select-player="${player.id}" data-pos="${pos}" data-cost="${cost}" aria-label="${esc(label)}" aria-pressed="${isSelected}">
+          <span class="cell-meta">${seasonLabel(player.seasonYear)}${rp.age != null ? `<span class="cell-age"> · ${rp.age}</span>` : ""}</span>
+          <span class="cell-name"><span class="name-last">${esc(lastName(player.fullName))}</span><span class="name-full">${esc(player.fullName)}</span></span>
+          ${state.difficulty === "casual" ? `<span class="cell-ovr">${player.normalizedRating}<small> OVR</small></span>` : ""}
+          ${assigned ? `<span class="cell-badge" title="Signed at ${assigned.slot}">${icons.check(12)}</span>` : ""}
+        </button>
+      `;
     }).join("");
-    return `<div class="sg-cost-label">$${cost}</div>${cells}`;
+    return `<div class="pool-cost" role="rowheader">$${cost}</div>${cells}`;
   }).join("");
-
   return `
-    <div class="simple-draft">
-      <div class="simple-grid">
-        <div class="sg-corner"></div>
-        ${posHeaders}
-        ${rows}
+    <div class="pool" role="grid" aria-label="Free agent pool by cost and position">
+      <div class="pool-corner" aria-hidden="true"></div>
+      ${colHeads}
+      ${rows}
+    </div>
+    <div class="pool-legend" aria-hidden="true">
+      <span><i class="lg lg-assigned"></i>Signed</span>
+      <span><i class="lg lg-over"></i>Over budget</span>
+      ${state.difficulty === "casual" ? `<span><b class="lg-ovr">78</b> OVR</span>` : ""}
+    </div>
+  `;
+}
+
+// ---------------------------------------------------------------------------
+// Standings
+// ---------------------------------------------------------------------------
+
+function standingsLeagueIndex(): number {
+  if (state.isSimulating || state.seasonHistory.length === 0) return state.leagueIndex;
+  return state.seasonHistory[state.seasonHistory.length - 1].leagueIndex;
+}
+
+function renderStandingsPanel(): string {
+  const leagueIdx = standingsLeagueIndex();
+  const leagueName = LEAGUES[leagueIdx].name;
+  const canOpen = !!state.seasonBoxStats;
+  return `
+    <section class="panel standings-panel" aria-labelledby="standings-title">
+      <div class="panel-head">
+        <h2 id="standings-title">${leagueName} Standings</h2>
+        <span class="panel-sub">${canOpen ? "Tap a team for its box score" : state.isSimulating ? "Live" : ""}</span>
       </div>
-      ${(() => {
-        if (selectedPlayer) {
-          const slot = selectedPlayer.positions[0] as Position;
-          const rosterPlayer = state.pendingPicks.find((pk) => pk.slot === slot)?.player
-            ?? state.userRoster[slot] ?? null;
-          if (rosterPlayer && rosterPlayer.id !== selectedPlayer.id) {
-            return `<div class="player-detail-pair">${renderPlayerDetail(rosterPlayer, "Your Team", true)}${renderPlayerDetail(selectedPlayer, "Free Agent", false)}</div>`;
-          }
-          return renderPlayerDetail(selectedPlayer, "Free Agent", true);
-        }
-        if (selectedFromRoster) {
-          return renderPlayerDetail(selectedFromRoster, "Your Team", true);
-        }
-        return `<p class="player-detail-hint">Click a player to see stats, then click a slot to assign.</p>`;
-      })()}
-    </div>
+      ${renderStandings(leagueIdx)}
+    </section>
   `;
 }
 
-function renderPlayerDetail(player: Player, label?: string, showToggle = true): string {
-  const isElite = state.difficulty === "elite";
-  const s = displayStats(player);
-  const rp = player as unknown as import("./nbaLoader").RealPlayer;
-  const pct = (made: number, att: number) => att > 0 ? (made / att * 100).toFixed(1) : "—";
-  return `
-    <div class="player-detail">
-      <div class="player-detail-name">
-        ${label ? `<span class="player-detail-label player-detail-label--${label === "Your Team" ? "team" : "fa"}">${label}</span>` : ""}
-        <b>${player.fullName}${state.difficulty === "casual" ? ` <span class="detail-ovr">(OVR ${player.normalizedRating})</span>` : ""}</b>
-        <span>${seasonLabel(player.seasonYear)} · ${teamAbbrForPlayer(player)} · $${player.cost}</span>
-        ${showToggle && !isElite ? `<div class="stats-mode-toggle"><button class="sm-btn ${state.statsMode === "pg" ? "sm-active" : ""}" id="stats-pg-btn">Per Game</button><button class="sm-btn ${state.statsMode === "p36" ? "sm-active" : ""}" id="stats-p36-btn">Per 36</button></div>` : ""}
-      </div>
-      ${!isElite ? `<div class="player-detail-stats">
-        <div><label>POS</label><span>${player.positions.join("/")}</span></div>
-        <div><label>Age</label><span>${rp.age ?? "—"}</span></div>
-        <div><label>GP</label><span>${rp.gp ?? "—"}</span></div>
-        <div><label>GS</label><span>${rp.gs ?? "—"}</span></div>
-        <div><label>MPG</label><span>${rp.mpg ?? "—"}</span></div>
-        <div class="stat-sep"></div>
-        <div class="stat-dyn"><label>PTS</label><span>${s.pts}</span></div>
-        <div class="stat-dyn"><label>FGM</label><span>${s.fgm}</span></div>
-        <div class="stat-dyn"><label>FGA</label><span>${s.fga}</span></div>
-        <div class="stat-dyn"><label>FG%</label><span>${pct(player.stats.fgm, player.stats.fga)}</span></div>
-        <div class="stat-dyn"><label>3PM</label><span>${s.threes}</span></div>
-        <div class="stat-dyn"><label>3PA</label><span>${s.threepa}</span></div>
-        <div class="stat-dyn"><label>3P%</label><span>${pct(player.stats.threes, player.stats.threepa)}</span></div>
-        <div class="stat-dyn"><label>FTM</label><span>${s.ftm}</span></div>
-        <div class="stat-dyn"><label>FTA</label><span>${s.fta}</span></div>
-        <div class="stat-dyn"><label>FT%</label><span>${pct(player.stats.ftm, player.stats.fta)}</span></div>
-        <div class="stat-dyn"><label>ORB</label><span>${s.orb}</span></div>
-        <div class="stat-dyn"><label>DRB</label><span>${s.drb}</span></div>
-        <div class="stat-dyn"><label>TRB</label><span>${s.reb}</span></div>
-        <div class="stat-dyn"><label>AST</label><span>${s.ast}</span></div>
-        <div class="stat-dyn"><label>STL</label><span>${s.stl}</span></div>
-        <div class="stat-dyn"><label>BLK</label><span>${s.blk}</span></div>
-        <div class="stat-dyn"><label>TOV</label><span>${s.tov}</span></div>
-        <div class="stat-dyn"><label>PF</label><span>${s.pf}</span></div>
-      </div>` : ""}
-    </div>
-  `;
-}
-
-function renderDraftTable(): string {
-  const players = sortedPlayers().filter((player) => {
-    if (state.filter !== "ALL" && !player.positions.includes(state.filter)) return false;
-    if (state.costFilter.length > 0 && !state.costFilter.includes(player.cost)) return false;
-    return true;
-  });
-  return `
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            ${header("fullName", "Player")}
-            ${header("seasonYear", "Year")}
-            <th>Team</th>
-            ${header("positions", "Pos")}
-            <th>Age</th>
-            ${header("cost", "Cost")}
-            ${header("pts", "PTS")}
-            ${header("fgm", "FGM")}
-            ${header("fga", "FGA")}
-            <th>FG%</th>
-            ${header("threes", "3PM")}
-            ${header("threepa", "3PA")}
-            <th>3P%</th>
-            ${header("ftm", "FTM")}
-            ${header("fta", "FTA")}
-            <th>FT%</th>
-            ${header("orb", "ORB")}
-            ${header("drb", "DRB")}
-            ${header("reb", "TRB")}
-            ${header("ast", "AST")}
-            ${header("stl", "STL")}
-            ${header("blk", "BLK")}
-            ${header("tov", "TOV")}
-          </tr>
-        </thead>
-        <tbody>${players.map(renderPlayerRow).join("")}</tbody>
-      </table>
-    </div>
-  `;
-}
-
-function header(key: SortKey, label: string): string {
-  const mark = state.sortKey === key ? (state.sortDirection === "asc" ? "^" : "v") : "";
-  return `<th><button class="sort" data-sort="${key}">${label} ${mark}</button></th>`;
-}
-
-function renderPlayerRow(player: Player): string {
-  const isSelected = state.selectedPlayerId === player.id;
-  const isAssigned = state.pendingPicks.some((pick) => pick.player.id === player.id);
-  const usedDiscounts = state.pendingPicks.reduce((total, item) => total + item.discount, 0);
-  const remainingDiscounts = state.discountPoints - usedDiscounts;
-  const budget = LEAGUES[state.leagueIndex].budget;
-  const totalCost = effectiveRosterCost();
-
-  let costClass = "";
-  if (!isAssigned) {
-    const projRoster = projectedRoster();
-    const affordablePositions = player.positions.filter((slot) => {
-      const occupant = projRoster[slot];
-      const occupantPick = state.pendingPicks.find((p) => p.slot === slot);
-      const occupantCost = occupant ? Math.max(0, occupant.cost - (occupantPick?.discount ?? 0)) : 0;
-      return totalCost - occupantCost + player.cost <= budget;
-    });
-    const discountAffordable = player.positions.filter((slot) => {
-      const occupant = projRoster[slot];
-      const occupantPick = state.pendingPicks.find((p) => p.slot === slot);
-      const occupantCost = occupant ? Math.max(0, occupant.cost - (occupantPick?.discount ?? 0)) : 0;
-      return remainingDiscounts > 0 && totalCost - occupantCost + player.cost - 1 <= budget;
-    });
-    if (affordablePositions.length === player.positions.length) costClass = "cost-green";
-    else if (affordablePositions.length > 0) costClass = "cost-discount";
-    else if (discountAffordable.length === player.positions.length) costClass = "cost-discount";
-    else if (discountAffordable.length > 0) costClass = "cost-discount";
-    else costClass = "cost-over";
-  }
-
-  const pct = (made: number, att: number) => att > 0 ? (made / att * 100).toFixed(1) : "—";
-  const ds = displayStats(player);
-  return `
-    <tr class="player-row ${isSelected ? "player-selected" : ""} ${isAssigned ? "player-assigned" : ""}" data-select-player="${player.id}">
-      <td><b>${player.fullName}</b></td>
-      <td>${seasonLabel(player.seasonYear)}</td>
-      <td>${teamAbbrForPlayer(player)}</td>
-      <td>${player.positions.join("/")}</td>
-      <td>${(player as any).age ?? "—"}</td>
-      <td class="${costClass}">${player.cost}</td>
-      <td>${ds.pts}</td>
-      <td>${ds.fgm}</td>
-      <td>${ds.fga}</td>
-      <td>${pct(player.stats.fgm, player.stats.fga)}</td>
-      <td>${ds.threes}</td>
-      <td>${ds.threepa}</td>
-      <td>${pct(player.stats.threes, player.stats.threepa)}</td>
-      <td>${ds.ftm}</td>
-      <td>${ds.fta}</td>
-      <td>${pct(player.stats.ftm, player.stats.fta)}</td>
-      <td>${ds.orb}</td>
-      <td>${ds.drb}</td>
-      <td>${ds.reb}</td>
-      <td>${ds.ast}</td>
-      <td>${ds.stl}</td>
-      <td>${ds.blk}</td>
-      <td>${ds.tov}</td>
-    </tr>
-  `;
-}
-
-function renderStandings(): string {
+function renderStandings(leagueIdx: number): string {
   if (state.standings.length === 0) {
     return `<div class="empty-state">Standings appear as the season simulates.</div>`;
   }
   const maxWins = Math.max(...state.standings.map((standing) => standing.wins), 1);
+  const total = state.standings.length;
+  const isGoat = leagueIdx === LEAGUES.length - 1;
   return `
-    <div class="standings">
+    <ol class="standings">
       ${state.standings.map((standing, index) => {
         const team = state.teams.find((item) => item.id === standing.teamId);
         const width = Math.max(4, (standing.wins / maxWins) * 100);
+        const rank = index + 1;
+        const zone = isGoat ? (rank === 1 ? "zone-champ" : "") : rank <= 4 ? "zone-up" : leagueIdx > 0 && rank > total - 4 ? "zone-down" : "";
+        const isUser = standing.teamId === "user";
+        const cls = ["standing", zone, isUser ? "is-user" : "", standing.teamId === state.selectedTeamId ? "is-active" : ""].filter(Boolean).join(" ");
         return `
-          <button class="standing ${standing.teamId === state.selectedTeamId ? "active" : ""}" data-team="${standing.teamId}">
-            <span>${index + 1}. ${team?.name ?? "Team"}</span>
-            <b>${standing.wins}-${standing.losses}</b>
-            <i style="width:${width}%"></i>
-          </button>
+          <li>
+            <button type="button" class="${cls}" data-team="${standing.teamId}">
+              <span class="st-rank">${rank}</span>
+              <span class="st-main">
+                <span class="st-name">${esc(team?.name ?? "Team")}</span>
+                <span class="st-bar" aria-hidden="true"><i style="width:${width}%"></i></span>
+              </span>
+              <span class="st-rec">${standing.wins}–${standing.losses}</span>
+            </button>
+          </li>
         `;
       }).join("")}
+    </ol>
+    <div class="standings-legend" aria-hidden="true">
+      ${isGoat ? `<span><i class="lg lg-champ"></i>1st wins the title</span>` : `<span><i class="lg lg-up"></i>Top 4 promoted</span>${leagueIdx > 0 ? `<span><i class="lg lg-down"></i>Bottom 4 demoted</span>` : ""}`}
+      <span><i class="lg lg-user"></i>Your team</span>
     </div>
   `;
 }
 
-function renderSummary(): string {
-  const team = state.teams.find((item) => item.id === state.selectedTeamId) ?? state.teams.find((item) => item.isUser);
-  if (!team) return `<div class="empty-state">Pick a team after simulation.</div>`;
-  const standing = state.standings.find((item) => item.teamId === team.id);
+// ---------------------------------------------------------------------------
+// Detail panel / sheet (player compare, slot options)
+// ---------------------------------------------------------------------------
+
+function pct(made: number, att: number): string {
+  return att > 0 ? (made / att * 100).toFixed(1) : "—";
+}
+
+function statRows(player: Player): [string, string | number][] {
+  const s = displayStats(player);
+  const rp = player as unknown as RealPlayer;
+  return [
+    ["POS", player.positions.join("/")],
+    ["Age", rp.age ?? "—"],
+    ["GP", rp.gp ?? "—"],
+    ["GS", rp.gs ?? "—"],
+    ["MPG", rp.mpg ?? "—"],
+    ["PTS", s.pts],
+    ["FGM", s.fgm],
+    ["FGA", s.fga],
+    ["FG%", pct(player.stats.fgm, player.stats.fga)],
+    ["3PM", s.threes],
+    ["3PA", s.threepa],
+    ["3P%", pct(player.stats.threes, player.stats.threepa)],
+    ["FTM", s.ftm],
+    ["FTA", s.fta],
+    ["FT%", pct(player.stats.ftm, player.stats.fta)],
+    ["ORB", s.orb],
+    ["DRB", s.drb],
+    ["TRB", s.reb],
+    ["AST", s.ast],
+    ["STL", s.stl],
+    ["BLK", s.blk],
+    ["TOV", s.tov],
+    ["PF", s.pf],
+  ];
+}
+
+function statsToggle(): string {
   return `
-    <div class="summary">
-      <h3>${team.name}</h3>
-      <p>${standing ? `${standing.wins}-${standing.losses} | ${avg(standing.pointsFor, standing)} PF | ${avg(standing.pointsAgainst, standing)} PA` : "Season not simulated yet."}</p>
-      <div class="mini-roster">
-        ${POSITIONS.map((slot) => {
-          const player = team.roster[slot];
-          return `<div><b>${slot}</b><span>${player ? `${seasonLabel(player.seasonYear)} ${player.fullName} (${player.normalizedRating})` : "Empty"}</span></div>`;
+    <div class="segmented segmented-sm" role="group" aria-label="Stat mode">
+      <button type="button" id="stats-pg-btn" class="seg ${state.statsMode === "pg" ? "is-active" : ""}" aria-pressed="${state.statsMode === "pg"}">Per Game</button>
+      <button type="button" id="stats-p36-btn" class="seg ${state.statsMode === "p36" ? "is-active" : ""}" aria-pressed="${state.statsMode === "p36"}">Per 36</button>
+    </div>
+  `;
+}
+
+function statTiles(player: Player): string {
+  const rows = statRows(player);
+  return `
+    <div class="tiles tiles-bio">${rows.slice(0, 5).map(([k, v]) => `<div class="tile"><span>${k}</span><b>${v}</b></div>`).join("")}</div>
+    <div class="tiles">${rows.slice(5).map(([k, v]) => `<div class="tile"><span>${k}</span><b>${v}</b></div>`).join("")}</div>
+  `;
+}
+
+function compareTable(mine: Player, theirs: Player, mineCost: string): string {
+  const head: [string, string, string][] = [["Cost", mineCost, `<span class="cost-now">$${theirs.cost}</span>`]];
+  if (state.difficulty === "casual") head.push(["OVR", `<span class="ovr">${mine.normalizedRating}</span>`, `<span class="ovr">${theirs.normalizedRating}</span>`]);
+  const a = statRows(mine);
+  const b = statRows(theirs);
+  return `
+    <table class="compare">
+      <thead><tr><th scope="col"><span class="sr-only">Stat</span></th><th scope="col" class="c-team">Your Team<span class="c-name">${esc(lastName(mine.fullName))}</span></th><th scope="col" class="c-fa">Free Agent<span class="c-name">${esc(lastName(theirs.fullName))}</span></th></tr></thead>
+      <tbody>
+        ${head.map(([k, x, y]) => `<tr class="c-id"><th scope="row">${k}</th><td>${x}</td><td>${y}</td></tr>`).join("")}
+        ${a.map(([k, v], i) => `<tr${i === 5 ? ` class="sep"` : ""}><th scope="row">${k}</th><td>${v}</td><td>${b[i][1]}</td></tr>`).join("")}
+      </tbody>
+    </table>
+  `;
+}
+
+function playerMeta(player: Player): string {
+  return `${seasonLabel(player.seasonYear)} · ${teamAbbrForPlayer(player)} · ${player.positions.join("/")}`;
+}
+
+function miniCard(player: Player, label: "Your Team" | "Free Agent", costHtml: string): string {
+  return `
+    <div class="mini mini-${label === "Your Team" ? "team" : "fa"}">
+      <span class="badge badge-${label === "Your Team" ? "team" : "fa"}">${label}</span>
+      <b class="mini-name">${esc(player.fullName)}</b>
+      <span class="mini-meta">${playerMeta(player)}</span>
+      <span class="mini-foot"><span class="mini-cost">${costHtml}</span>${state.difficulty === "casual" ? `<span class="ovr">${player.normalizedRating} OVR</span>` : ""}</span>
+    </div>
+  `;
+}
+
+function detailShell(o: { key: string; open: boolean; label: string; head: string; body: string; foot?: string }): string {
+  return `
+    <aside class="detail${o.open ? " is-open" + entering("detail:" + o.key) : " is-idle"}" aria-label="${esc(o.label)}">
+      ${o.open ? `<div class="sheet-grabber" aria-hidden="true"></div>` : ""}
+      <header class="detail-head">
+        ${o.head}
+        ${o.open ? `<button type="button" id="detail-close" class="icon-btn" aria-label="Close details">${icons.close()}</button>` : ""}
+      </header>
+      <div class="detail-body" data-scroll-key="detail-${esc(o.key)}">${o.body}</div>
+      ${o.foot ? `<footer class="detail-foot">${o.foot}</footer>` : ""}
+    </aside>
+  `;
+}
+
+function renderDetail(): { html: string; open: boolean } {
+  const isElite = state.difficulty === "elite";
+  const selected = state.viewMode === "draft" && state.selectedPlayerId
+    ? state.draftPool.find((p) => p.id === state.selectedPlayerId) ?? null
+    : null;
+
+  if (selected) {
+    const primary = selected.positions[0] as Position;
+    const occupant = state.pendingPicks.find((pk) => pk.slot === primary)?.player ?? state.userRoster[primary] ?? null;
+    const comparing = !!occupant && occupant.id !== selected.id;
+    const assigned = state.pendingPicks.find((pk) => pk.player.id === selected.id);
+    const canAssign = state.draftMode !== "complete";
+    const occInfo = comparing ? slotInfo(primary) : null;
+    const head = `
+      <div class="detail-title">
+        <span class="badge badge-fa">Free Agent</span>
+        <h3>${esc(selected.fullName)}</h3>
+        <p class="detail-meta">${playerMeta(selected)} · <b class="cost-now">$${selected.cost}</b>${state.difficulty === "casual" ? ` · <span class="ovr">${selected.normalizedRating} OVR</span>` : ""}</p>
+      </div>
+    `;
+    const body = `
+      ${comparing ? `<div class="mini-pair">${miniCard(occupant!, "Your Team", slotCostHtml(occupant!, occInfo!.discount))}${miniCard(selected, "Free Agent", `<span class="cost-now">$${selected.cost}</span>`)}</div>` : ""}
+      ${isElite
+        ? `<p class="muted-note">Elite difficulty: stats are hidden.</p>`
+        : `<div class="detail-toolbar"><span class="detail-toolbar-label">${comparing ? `Compare at ${primary}` : "Season stats"}</span>${statsToggle()}</div>
+           ${comparing ? compareTable(occupant!, selected, slotCostHtml(occupant!, occInfo!.discount)) : statTiles(selected)}`}
+    `;
+    const slots = selected.positions.filter((slot) => canAssign);
+    const ordered = [primary, ...slots.filter((s) => s !== primary)].filter((s) => selected.positions.includes(s));
+    const after = costIfAssigned(selected, primary);
+    const over = after > state.budget;
+    const foot = canAssign ? `
+      <p class="budget-after${over ? " is-over" : ""}">Budget after signing at ${primary}: <b>$${after} / $${state.budget}</b>${over ? " · over budget" : ""}</p>
+      <div class="assign-row">
+        ${ordered.map((slot, i) => {
+          const here = assigned?.slot === slot;
+          return `<button type="button" class="btn ${i === 0 ? "btn-primary btn-lg assign-main" : "btn-secondary btn-lg"}" data-replace-slot="${slot}"${here ? ` disabled aria-disabled="true"` : ""}>${here ? `${icons.check(18)} Signed at ${slot}` : i === 0 ? `Assign to ${slot}` : slot}</button>`;
         }).join("")}
       </div>
-    </div>
-  `;
-}
+    ` : "";
+    return { html: detailShell({ key: selected.id, open: true, label: "Free agent details", head, body, foot }), open: true };
+  }
 
-// ---------------------------------------------------------------------------
-// Helpers for display
-// ---------------------------------------------------------------------------
+  const slot = state.selectedRosterSlot;
+  const info = slot ? slotInfo(slot) : null;
+  if (slot && info && info.player) {
+    const player = info.player;
+    const head = `
+      <div class="detail-title">
+        <span class="badge badge-team">Your Team · ${slot}</span>
+        <h3>${esc(player.fullName)}</h3>
+        <p class="detail-meta">${playerMeta(player)} · <b>${slotCostHtml(player, info.discount)}</b>${state.difficulty === "casual" ? ` · <span class="ovr">${player.normalizedRating} OVR</span>` : ""}</p>
+      </div>
+    `;
+    const notes: string[] = [];
+    if (info.pick && info.willReset) notes.push(`New signing. <b>Reset</b> brings back ${esc(state.userRoster[slot]!.fullName)}.`);
+    else if (info.pick) notes.push("New signing — locked in when the season starts.");
+    if (state.agedUpSlots.has(slot)) notes.push("Aged up this offseason.");
+    if (info.canAgeUp) notes.push("<b>Age Up</b> advances this player to a later real season at his locked cost. Once per offseason, permanent, and you won't see the new stats first.");
+    const body = `
+      ${notes.length ? `<div class="notes">${notes.map((n) => `<p>${n}</p>`).join("")}</div>` : ""}
+      ${isElite
+        ? `<p class="muted-note">Elite difficulty: stats are hidden.</p>`
+        : `<div class="detail-toolbar"><span class="detail-toolbar-label">Season stats</span>${statsToggle()}</div>${statTiles(player)}`}
+    `;
+    const actions: string[] = [];
+    if (info.pick && info.showDiscountToggle) actions.push(`<button type="button" class="btn btn-secondary btn-lg" data-toggle-discount="${slot}">${icons.tag(18)} ${info.discount > 0 ? "Remove Discount" : "Apply Discount"}</button>`);
+    if (info.pick) actions.push(`<button type="button" class="btn btn-secondary btn-lg" data-clear-slot="${slot}">${info.willReset ? `${icons.undo(18)} Reset` : `${icons.trash(18)} Clear`}</button>`);
+    if (info.canAgeUp) actions.push(`<button type="button" class="btn btn-secondary btn-lg btn-age" data-age-up="${slot}">${icons.arrowUp(18)} Age Up</button>`);
+    if (state.viewMode === "draft" && state.draftMode !== "complete") actions.push(`<button type="button" class="btn btn-ghost btn-lg" data-browse-pos="${slot}">Browse ${slot} free agents</button>`);
+    const foot = actions.length ? `<div class="action-grid">${actions.join("")}</div>` : "";
+    return { html: detailShell({ key: `slot-${slot}`, open: true, label: `${slot} details`, head, body, foot }), open: true };
+  }
 
-/** Return stats scaled to per-36 minutes if statsMode is p36, otherwise per-game. */
-function displayStats(player: Player): typeof player.stats {
-  if (state.statsMode === "pg") return player.stats;
-  const rp = player as unknown as import("./nbaLoader").RealPlayer;
-  const mpg = rp.mpg ?? 0;
-  if (mpg <= 0) return player.stats;
-  const scale = 36 / mpg;
-  const s = player.stats;
-  const rd = (v: number) => Math.round(v * scale * 10) / 10;
+  // Idle panel (visible on desktop only)
+  const last = state.seasonHistory[state.seasonHistory.length - 1];
+  const idleBody = state.viewMode === "draft"
+    ? `
+      <div class="idle">
+        <div class="idle-icon">${icons.arrowRight(28)}</div>
+        <h3>Pick a free agent</h3>
+        <p>Select any player in the grid to see his season stats and compare him with your current starter. Then assign him to a slot.</p>
+        <ul class="idle-list">
+          <li>Rows are cost ($5 to $1), columns are positions.</li>
+          <li>Your roster must fit the budget: <b>$${effectiveRosterCost()} / $${state.budget}</b> used.</li>
+          <li>Tap a roster slot for discounts, reset and Age Up.</li>
+        </ul>
+      </div>`
+    : `
+      <div class="idle">
+        ${last ? `
+          <span class="badge badge-team">Last season · ${last.leagueName}</span>
+          <div class="idle-record">${last.wins}–${last.losses}</div>
+          <p class="idle-rank">${ordinal(last.rank)} of ${last.totalTeams} · <span class="outcome-text outcome-${last.outcome}">${OUTCOME_TEXT[last.outcome]}</span></p>
+        ` : `<h3>Season in progress</h3>`}
+        <p>Tap any team in the standings to open its season box score.</p>
+      </div>`;
   return {
-    pts:     rd(s.pts),
-    threes:  rd(s.threes),
-    threepa: rd(s.threepa),
-    fga:     rd(s.fga),
-    fgm:     rd(s.fgm),
-    fta:     rd(s.fta),
-    ftm:     rd(s.ftm),
-    orb:     rd(s.orb),
-    drb:     rd(s.drb),
-    reb:     rd(s.reb),
-    ast:     rd(s.ast),
-    stl:     rd(s.stl),
-    blk:     rd(s.blk),
-    tov:     rd(s.tov),
-    pf:      rd(s.pf),
+    html: detailShell({ key: "idle", open: false, label: "Details", head: `<div class="detail-title"><h3>${state.viewMode === "draft" ? "Player details" : "Season"}</h3></div>`, body: idleBody }),
+    open: false,
   };
 }
 
-/** Convert a season-end year to "YY-YY" display.  2010 → "09-10" */
-function seasonLabel(year: number): string {
-  const end = String(year).slice(2);
-  const start = String(year - 1).slice(2);
-  return `${start}-${end}`;
-}
-
-/** Return the 3-letter team abbreviation for a player, if real data is attached. */
-function teamAbbrForPlayer(player: Player): string {
-  const rp = player as unknown as RealPlayer;
-  if (rp.teamKey) return teamAbbr(rp.teamKey);
-  return "—";
-}
+const OUTCOME_TEXT: Record<SeasonRecord["outcome"], string> = {
+  promoted: "Promoted",
+  demoted: "Demoted",
+  stayed: "Stayed",
+  champion: "Champion",
+};
 
 // ---------------------------------------------------------------------------
-// Data inspector view — all players across all tiers, sortable
+// Action bar (always visible): key status + the primary action
 // ---------------------------------------------------------------------------
 
-type DataSortKey = SortKey | "tier";
-let dataSortKey: DataSortKey = "normalizedRating";
-let dataSortDir: "asc" | "desc" = "desc";
-let dataTierFilter: number | "ALL" = "ALL";
-let dataPosFilter: Position | "ALL" = "ALL";
-
-function renderDataView(): string {
-  if (!isNBADataLoaded()) {
-    return `<div class="panel draft-panel"><div class="empty-state">NBA data not loaded yet.</div></div>`;
+function renderActionBar(): string {
+  const cost = effectiveRosterCost();
+  const over = cost > state.budget;
+  const usedDisc = state.pendingPicks.reduce((t, p) => t + p.discount, 0);
+  const userRank = rankForTeam("user");
+  const chips: string[] = [];
+  chips.push(`<span class="chip chip-budget${over ? " is-over" : ""}" title="Roster cost / budget"><span class="chip-k">Budget</span><b>$${cost}/$${state.budget}</b>${over ? `<span class="chip-warn">Over</span>` : ""}</span>`);
+  if (state.viewMode === "draft" && state.draftMode === "initial") {
+    const filled = POSITIONS.filter((slot) => projectedRoster()[slot]).length;
+    chips.push(`<span class="chip${filled === 5 ? " is-ok" : ""}"><span class="chip-k">Picks</span><b>${filled}/5</b></span>`);
+  }
+  if (state.discountPoints > 0) chips.push(`<span class="chip chip-disc" title="Discounts available / earned"><span class="chip-k">Discounts</span><b>${state.discountPoints - usedDisc}/${state.discountPoints}</b></span>`);
+  if (userRank || state.lastRecord) {
+    const parts: string[] = [];
+    if (userRank) parts.push(`<span class="chip-k">Rank</span><b>${userRank}/${LEAGUES[state.leagueIndex].teams}</b>`);
+    if (state.lastRecord) parts.push(`<b>${state.lastRecord.wins}–${state.lastRecord.losses}</b>`);
+    chips.push(`<span class="chip" title="Rank and record">${parts.join(`<span class="chip-dot">·</span>`)}</span>`);
   }
 
-  // Collect all players from all tiers via the draft pool builder
-  // We access the internal index via a re-export trick — instead just pull from
-  // the draft pool across all tiers using buildRealTierPool with perBucket=999
-  // to grab everyone.  Simpler: import getAllRealPlayers from nbaLoader.
-  // For now call the exported accessor.
-  const allPlayers = getAllDataPlayers();
-
-  let filtered = allPlayers;
-  if (dataTierFilter !== "ALL") filtered = filtered.filter((p) => (p as any)._tier === dataTierFilter);
-  if (dataPosFilter !== "ALL") filtered = filtered.filter((p) => p.positions.includes(dataPosFilter as Position));
-
-  const dir = dataSortDir === "asc" ? 1 : -1;
-  filtered = [...filtered].sort((a, b) => {
-    let av: string | number;
-    let bv: string | number;
-    if (dataSortKey === "tier") {
-      av = (a as any)._tier ?? 0;
-      bv = (b as any)._tier ?? 0;
-    } else if (dataSortKey === "positions") {
-      av = a.positions.join("/");
-      bv = b.positions.join("/");
-    } else if (dataSortKey in (a.stats ?? {})) {
-      av = a.stats[dataSortKey as keyof typeof a.stats];
-      bv = b.stats[dataSortKey as keyof typeof b.stats];
-    } else {
-      av = (a as any)[dataSortKey] ?? "";
-      bv = (b as any)[dataSortKey] ?? "";
+  let primary = "";
+  if (state.viewMode === "draft") {
+    const ok = canSubmitDraft();
+    let why = "";
+    if (!ok) {
+      const filled = POSITIONS.filter((slot) => projectedRoster()[slot]).length;
+      if (state.draftMode === "initial" && state.pendingPicks.length !== 5) why = `Sign ${5 - state.pendingPicks.length} more`;
+      else if (filled < 5) why = "Fill every slot";
+      else if (over) why = `$${cost - state.budget} over budget`;
     }
-    if (typeof av === "string" || typeof bv === "string") return String(av).localeCompare(String(bv)) * dir;
-    return (Number(av) - Number(bv)) * dir;
-  });
-
-  function dh(key: DataSortKey, label: string): string {
-    const active = dataSortKey === key;
-    const arrow = active ? (dataSortDir === "desc" ? " ▼" : " ▲") : "";
-    return `<th><button class="sort-btn ${active ? "sort-active" : ""}" data-data-sort="${key}">${label}${arrow}</button></th>`;
+    primary = `<button type="button" id="submit-draft" class="btn btn-primary btn-xl" ${ok ? "" : "disabled"}><span class="btn-label">Start Season</span>${ok ? icons.arrowRight(20) : `<span class="btn-why">${why}</span>`}</button>`;
+  } else if (state.isSimulating) {
+    const p = ui.simTotal > 0 ? Math.round((ui.simPlayed / ui.simTotal) * 100) : 0;
+    primary = `<div class="sim-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}" aria-label="Simulating season"><span class="sim-label">Simulating… ${ui.simPlayed}/${ui.simTotal || "—"}</span><span class="sim-track"><i style="width:${p}%"></i></span></div>`;
+  } else if (state.completed) {
+    primary = state.championOverlayDismissed
+      ? `<button type="button" id="champ-reopen" class="btn btn-primary btn-xl">${icons.trophy(20)}<span class="btn-label">Championship Summary</span></button>`
+      : `<button type="button" class="btn btn-primary btn-xl" disabled><span class="btn-label">Champion!</span></button>`;
+  } else if (!state.pendingResult) {
+    primary = `<button type="button" id="next-season" class="btn btn-primary btn-xl"><span class="btn-label">Free Agency</span>${icons.arrowRight(20)}</button>`;
+  } else {
+    primary = `<button type="button" class="btn btn-primary btn-xl" disabled><span class="btn-label">Season complete</span></button>`;
   }
-
-  const TIER_NAMES = ["G-League", "NBA", "All Star", "Hall of Fame", "GOAT"];
 
   return `
-    <div class="panel draft-panel data-view-panel">
-      <div class="panel-head">
-        <h2>All Players <span class="data-count">(${filtered.length.toLocaleString()})</span></h2>
-        <div class="panel-controls">
-          <div class="filters">
-            ${(["ALL", 4, 3, 2, 1, 0] as (number | "ALL")[]).map((t) =>
-              `<button class="filter ${dataTierFilter === t ? "active" : ""}" data-data-tier="${t}">${t === "ALL" ? "ALL" : TIER_NAMES[t as number]}</button>`
-            ).join("")}
-          </div>
-          <div class="filters">
-            ${(["ALL", ...POSITIONS] as (Position | "ALL")[]).map((p) =>
-              `<button class="filter ${dataPosFilter === p ? "active" : ""}" data-data-pos="${p}">${p}</button>`
-            ).join("")}
-          </div>
-        </div>
+    <footer class="actionbar">
+      <div class="actionbar-inner">
+        <div class="chips">${chips.join("")}</div>
+        <div class="primary">${primary}</div>
       </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              ${dh("fullName", "Player")}
-              ${dh("seasonYear", "Year")}
-              <th>Team</th>
-              ${dh("tier", "Tier")}
-              ${dh("positions", "Pos")}
-              ${dh("cost", "Cost")}
-              ${dh("normalizedRating", "OVR")}
-              ${dh("pts", "PTS")}
-              ${dh("threes", "3PM")}
-              ${dh("fga", "FGA")}
-              ${dh("fgm", "FGM")}
-              ${dh("fta", "FTA")}
-              ${dh("ftm", "FTM")}
-              ${dh("reb", "REB")}
-              ${dh("ast", "AST")}
-              ${dh("stl", "STL")}
-              ${dh("blk", "BLK")}
-              ${dh("tov", "TOV")}
-            </tr>
-          </thead>
-          <tbody>
-            ${filtered.map((p) => {
-              const tier = (p as any)._tier ?? "?";
-              return `<tr>
-                <td><b>${p.fullName}</b></td>
-                <td>${seasonLabel(p.seasonYear)}</td>
-                <td>${teamAbbrForPlayer(p)}</td>
-                <td>${TIER_NAMES[tier as number] ?? tier}</td>
-                <td>${p.positions.join("/")}</td>
-                <td>${p.cost}</td>
-                <td>${p.normalizedRating}</td>
-                <td>${p.stats.pts}</td>
-                <td>${p.stats.threes}</td>
-                <td>${p.stats.fga}</td>
-                <td>${p.stats.fgm}</td>
-                <td>${p.stats.fta}</td>
-                <td>${p.stats.ftm}</td>
-                <td>${p.stats.reb}</td>
-                <td>${p.stats.ast}</td>
-                <td>${p.stats.stl}</td>
-                <td>${p.stats.blk}</td>
-                <td>${p.stats.tov}</td>
-              </tr>`;
-            }).join("")}
-          </tbody>
-        </table>
+    </footer>
+  `;
+}
+
+// ---------------------------------------------------------------------------
+// Modals
+// ---------------------------------------------------------------------------
+
+function modal(o: { key: string; backdropId?: string; size?: "sm" | "md" | "lg"; cls?: string; titleId: string; head: string; body: string; foot?: string }): string {
+  return `
+    <div class="modal-backdrop modal-${o.size ?? "md"} ${o.cls ?? ""}${entering(o.key)}"${o.backdropId ? ` id="${o.backdropId}"` : ""}>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="${o.titleId}">
+        <header class="modal-head">${o.head}</header>
+        <div class="modal-body" data-scroll-key="modal-${o.key}">${o.body}</div>
+        ${o.foot ? `<footer class="modal-foot">${o.foot}</footer>` : ""}
       </div>
     </div>
   `;
+}
+
+function renderSettings(): string {
+  const head = `
+    <div class="modal-title"><h2 id="settings-title">Settings</h2><p class="modal-sub">Season ${state.seasonYear} · ${LEAGUES[state.leagueIndex].name}</p></div>
+    <button type="button" id="settings-close" class="icon-btn" aria-label="Close settings">${icons.close()}</button>
+  `;
+  const body = `
+    <section class="set-group">
+      <h3>Difficulty</h3>
+      <div class="segmented" role="group" aria-label="Difficulty">
+        ${(["casual", "competitive", "elite"] as Difficulty[]).map((d) => `<button type="button" class="seg ${state.difficulty === d ? "is-active" : ""}" data-diff="${d}" aria-pressed="${state.difficulty === d}" title="${DIFF_INFO[d].desc}">${DIFF_INFO[d].name}</button>`).join("")}
+      </div>
+      <p class="set-hint">${DIFF_INFO[state.difficulty].desc} Your lowest difficulty used is shown when you win.</p>
+    </section>
+    <section class="set-group">
+      <h3><label for="multiplier">Handicap</label></h3>
+      <input id="multiplier" class="input" type="number" inputmode="decimal" value="${state.multiplier}" step="1" min="0" />
+      <p class="set-hint">Bonus points added to your score after each simulated game (win/loss only). Your highest handicap is shown when you win.</p>
+    </section>
+    <section class="set-group">
+      <h3>Seed</h3>
+      <div class="seed-box"><span>Current seed</span><code>${esc(state.seed)}</code></div>
+      <div class="btn-pair">
+        <a id="restart-same" class="btn btn-secondary btn-lg" href="?seed=${encodeURIComponent(state.seed)}">${icons.refresh(18)} Restart Same</a>
+        <a id="restart-new" class="btn btn-secondary btn-lg" href="${location.pathname}">${icons.shuffle(18)} New Seed</a>
+      </div>
+      <p class="set-hint">Restart Same replays this exact run. New Seed starts a fresh random game.</p>
+    </section>
+  `;
+  return modal({ key: "settings", backdropId: "settings-backdrop", size: "sm", cls: "modal-settings", titleId: "settings-title", head, body });
 }
 
 function renderHelpPanel(): string {
   const p = state.helpPage;
   const page1 = `
     <div class="help-page">
-      <h2>How to Play</h2>
       <div class="help-section">
         <h3>🏆 Goal</h3>
         <p>Climb from the bottom league all the way up to the <strong>GOAT</strong> tier and win a championship there — in as few seasons as possible.</p>
@@ -788,7 +876,7 @@ function renderHelpPanel(): string {
       </div>
       <div class="help-section">
         <h3>🧩 Free Agency (Picking Players)</h3>
-        <p>Before each season, browse the player pool and select a player, then slot them into one of your five roster positions (PG, SG, SF, PF, C). Once all five spots are filled within your budget, you can start the season.</p>
+        <p>Before each season, tap a player in the pool to see his stats, then assign him to one of your five roster positions (PG, SG, SF, PF, C). Once all five spots are filled within your budget, press <strong>Start Season</strong>.</p>
       </div>
       <div class="help-section">
         <h3>📈 Season Results</h3>
@@ -798,32 +886,30 @@ function renderHelpPanel(): string {
   `;
   const page2 = `
     <div class="help-page">
-      <h2>Specifics</h2>
       <div class="help-section">
         <h3>⬆️ Age Up</h3>
-        <p>Once per offseason, you can <strong>Age Up</strong> a player — advancing them to a later point in their real career. Their cost is locked to whatever it was when you first signed them, so you can end up with a player performing well above their price. The catch: you won't see their updated stats before committing, and there's no guarantee they improve. Careers peak and fade — age someone past their prime and they may come back worse. It's a permanent decision, so use it wisely if you don't know their history.</p>
+        <p>Once per offseason, you can <strong>Age Up</strong> a player — advancing them to a later point in their real career. Their cost is locked to whatever it was when you first signed them, so you can end up with a player performing well above their price. The catch: you won't see their updated stats before committing, and there's no guarantee they improve. Careers peak and fade — age someone past their prime and they may come back worse. It's a permanent decision, so use it wisely if you don't know their history. Tap a roster slot to find it.</p>
       </div>
       <div class="help-section">
         <h3>🏷️ Discounts</h3>
-        <p>Discounts let you reduce a player's cost by 1 when you sign them during free agency. You earn discounts by finishing <strong>1st or 2nd in any league</strong> at the end of a season. You can apply at most one discount per pick, and once applied the reduced cost is locked in permanently for that player.</p>
+        <p>Discounts let you reduce a player's cost by 1 when you sign them during free agency. You earn discounts by finishing <strong>1st or 2nd in any league</strong> at the end of a season. You can apply at most one discount per pick, and once applied the reduced cost is locked in permanently for that player. Tap a newly signed player's slot to apply one.</p>
       </div>
       <div class="help-section">
         <h3>🎯 Handicap</h3>
-        <p>The <strong>Handicap</strong> adds bonus points to your team's score after each simulated game — for win/loss purposes only. It doesn't affect your stats. Use it if you want an easier experience. Your highest handicap used is tracked and shown when you win.</p>
+        <p>The <strong>Handicap</strong> (in Settings) adds bonus points to your team's score after each simulated game — for win/loss purposes only. It doesn't affect your stats. Use it if you want an easier experience. Your highest handicap used is tracked and shown when you win.</p>
       </div>
       <div class="help-section">
-        <h3>� Hard Mode</h3>
-        <p>When <strong>Hard Mode</strong> is enabled, player OVR ratings are hidden. Makes roster building more challenging.</p>
+        <h3>🎚️ Difficulty</h3>
+        <p><strong>Casual</strong> shows stats and OVR ratings, <strong>Competitive</strong> hides OVR, and <strong>Elite</strong> hides everything. You can change it in Settings at any time; your lowest difficulty used is shown when you win.</p>
       </div>
       <div class="help-section">
         <h3>🔁 Seed</h3>
-        <p>Every game run uses a <strong>seed</strong> — a code that determines which players appear and how opposing rosters are built. Use <strong>Restart Same</strong> to replay the exact same run, or <strong>New Seed</strong> for a fresh random game.</p>
+        <p>Every game run uses a <strong>seed</strong> — a code that determines which players appear and how opposing rosters are built. Use <strong>Restart Same</strong> in Settings to replay the exact same run, or <strong>New Seed</strong> for a fresh random game.</p>
       </div>
     </div>
   `;
   const page3 = `
     <div class="help-page">
-      <h2>Under the Hood</h2>
       <div class="help-section">
         <h3>🎲 Simulation</h3>
         <p>Each game runs possession-by-possession — <strong>75 possessions per side</strong> — across a full round-robin schedule. Every visible stat feeds into the engine in some way: FGA drives a player's shot volume, assists raise field goal percentage on those attempts, offensive rebounds generate extra possessions, turnovers give them away for free, and much more. Build a balanced roster and the numbers add up.</p>
@@ -843,273 +929,492 @@ function renderHelpPanel(): string {
           const ranges = getTierWinPctRanges();
           const rows = LEAGUES.map((l, i) => {
             const r = ranges.get(i);
-            const winRange = r ? `${(r.min * 100).toFixed(1)}% \u2013 ${(r.max * 100).toFixed(1)}%` : "\u2014";
+            const winRange = r ? `${(r.min * 100).toFixed(1)}% – ${(r.max * 100).toFixed(1)}%` : "—";
             return `<tr><td>${l.name}</td><td>${l.teams} of ~252</td><td>${winRange}</td></tr>`;
           }).join("");
-          return `<table class="help-table">
+          return `<div class="table-scroll"><table class="help-table">
             <thead><tr><th>League</th><th>Sampled / Pool</th><th>Win %</th></tr></thead>
             <tbody>${rows}</tbody>
-          </table>`;
+          </table></div>`;
         })()}
       </div>
     </div>
   `;
+  const titles = ["How to Play", "Specifics", "Under the Hood"];
+  const head = `
+    <div class="modal-title"><h2 id="help-title">${titles[p - 1]}</h2><p class="modal-sub">Ball Knowledge — Help</p></div>
+    <button type="button" class="icon-btn" id="help-close" aria-label="Close help">${icons.close()}</button>
+    <div class="segmented help-tabs" role="tablist" aria-label="Help pages">
+      <button type="button" role="tab" class="seg ${p === 1 ? "is-active" : ""}" id="help-page-1" aria-selected="${p === 1}">Basics</button>
+      <button type="button" role="tab" class="seg ${p === 2 ? "is-active" : ""}" id="help-page-2" aria-selected="${p === 2}">Specifics</button>
+      <button type="button" role="tab" class="seg ${p === 3 ? "is-active" : ""}" id="help-page-3" aria-selected="${p === 3}">Details</button>
+    </div>
+  `;
+  const foot = `
+    ${p < 3 ? `<button type="button" class="btn btn-secondary btn-lg" data-help-next="${p + 1}">Next ${icons.arrowRight(18)}</button>` : ""}
+    <button type="button" class="btn btn-primary btn-lg" id="help-done">Got it</button>
+  `;
+  return modal({ key: "help", backdropId: "help-backdrop", size: "md", cls: "modal-help", titleId: "help-title", head, body: p === 1 ? page1 : p === 2 ? page2 : page3, foot });
+}
 
-  return `
-    <div class="help-backdrop" id="help-backdrop">
-      <div class="help-panel">
-        <div class="help-header">
-          <span class="help-title">Ball Knowledge — Help</span>
-          <button class="help-close" id="help-close">✕</button>
-        </div>
-        <div class="help-body">
-          ${p === 1 ? page1 : p === 2 ? page2 : page3}
-        </div>
-        <div class="help-footer">
-          <button class="help-page-btn ${p === 1 ? "active" : ""}" id="help-page-1">1 · Basics</button>
-          <button class="help-page-btn ${p === 2 ? "active" : ""}" id="help-page-2">2 · Specifics</button>
-          <button class="help-page-btn ${p === 3 ? "active" : ""}" id="help-page-3">3 · Details</button>
-          <span class="help-footer-gap"></span>
-          <button class="help-done" id="help-done">Got it</button>
-        </div>
+function renderSeasonResultOverlay(record: SeasonRecord): string {
+  const medal = record.rank === 1 ? "🥇" : record.rank === 2 ? "🥈" : "";
+  const outcomeMap: Record<SeasonRecord["outcome"], string> = {
+    promoted: "⬆ Promoted",
+    demoted: "⬇ Demoted",
+    stayed: "— Stayed",
+    champion: "🏆 Champion",
+  };
+  const budgetGained = record.outcome === "promoted" ? 2 : record.outcome === "demoted" ? 0 : 1;
+  const discountsGained = record.rank === 1 ? 2 : record.rank === 2 ? 1 : 0;
+  const nextLeague = record.outcome === "promoted" ? LEAGUES[Math.min(LEAGUES.length - 1, record.leagueIndex + 1)].name
+    : record.outcome === "demoted" ? LEAGUES[Math.max(0, record.leagueIndex - 1)].name : record.leagueName;
+  const head = `
+    <div class="modal-title result-title">
+      <span class="badge badge-league">${record.leagueName}</span>
+      <h2 id="result-title">Season ${record.year} complete</h2>
+    </div>
+  `;
+  const body = `
+    <div class="result">
+      <div class="result-record">${record.wins}–${record.losses}</div>
+      <div class="result-rank">${medal} ${ordinal(record.rank)} <span>of ${record.totalTeams}</span></div>
+      <div class="result-outcome outcome-${record.outcome}">${outcomeMap[record.outcome]}</div>
+      ${record.outcome !== "champion" ? `<p class="result-next">Next season: <b>${nextLeague}</b></p>` : ""}
+      <div class="result-rewards">
+        <div class="reward"><span>Budget</span><b>+${budgetGained}</b></div>
+        <div class="reward"><span>Discounts</span><b>+${discountsGained}</b></div>
       </div>
     </div>
   `;
+  const foot = `<button type="button" class="btn btn-primary btn-lg btn-block" id="close-result">See Standings</button>`;
+  return `<div id="season-result-overlay" class="overlay-anchor">${modal({ key: `result-${record.year}`, size: "sm", cls: "modal-result", titleId: "result-title", head, body, foot })}</div>`;
+}
+
+function renderTeamPopup(teamId: string): string {
+  const team = state.teams.find((t) => t.id === teamId);
+  if (!team) return "";
+  const standing = state.standings.find((s) => s.teamId === teamId);
+  const lines = state.seasonBoxStats?.get(teamId) ?? [];
+
+  const pctS = (m: number, a: number) => a > 0 ? (m / a * 100).toFixed(1) + "%" : "—";
+  const pg = (v: number, gp: number) => gp > 0 ? (v / gp).toFixed(1) : "0.0";
+  const posOf = (playerId: string): Position | null => POSITIONS.find((p) => team.roster[p]?.id === playerId) ?? null;
+  const posOrder: Record<string, number> = { PG: 0, SG: 1, SF: 2, PF: 3, C: 4 };
+
+  const rows = lines
+    .filter((l) => l.gp > 0)
+    .sort((a, b) => (posOrder[posOf(a.playerId) ?? "C"] ?? 9) - (posOrder[posOf(b.playerId) ?? "C"] ?? 9))
+    .map((l) => `
+      <tr>
+        <th scope="row" class="sticky-col"><span class="pos-tag">${posOf(l.playerId) ?? "—"}</span><span class="pop-name">${esc(l.fullName)}</span></th>
+        <td>${l.gp}</td>
+        <td class="pop-pts">${pg(l.pts, l.gp)}</td>
+        <td>${pg(l.fgm, l.gp)}-${pg(l.fga, l.gp)}</td>
+        <td class="pop-dim">${pctS(l.fgm, l.fga)}</td>
+        <td>${pg(l.fgm3, l.gp)}-${pg(l.fga3, l.gp)}</td>
+        <td class="pop-dim">${pctS(l.fgm3, l.fga3)}</td>
+        <td>${pg(l.ftm, l.gp)}-${pg(l.fta, l.gp)}</td>
+        <td class="pop-dim">${pctS(l.ftm, l.fta)}</td>
+        <td>${pg(l.orb + l.drb, l.gp)}</td>
+        <td>${pg(l.ast, l.gp)}</td>
+        <td>${pg(l.stl, l.gp)}</td>
+        <td>${pg(l.blk, l.gp)}</td>
+        <td class="pop-tov">${pg(l.tov, l.gp)}</td>
+      </tr>
+    `).join("");
+
+  const totGP = Math.max(...lines.map((l) => l.gp), 1);
+  const tot = lines.reduce((acc, l) => ({
+    pts: acc.pts + l.pts, fgm: acc.fgm + l.fgm, fga: acc.fga + l.fga,
+    fgm3: acc.fgm3 + l.fgm3, fga3: acc.fga3 + l.fga3,
+    ftm: acc.ftm + l.ftm, fta: acc.fta + l.fta,
+    orb: acc.orb + l.orb, drb: acc.drb + l.drb,
+    ast: acc.ast + l.ast, stl: acc.stl + l.stl, blk: acc.blk + l.blk, tov: acc.tov + l.tov, pf: acc.pf + l.pf,
+  }), { pts: 0, fgm: 0, fga: 0, fgm3: 0, fga3: 0, ftm: 0, fta: 0, orb: 0, drb: 0, ast: 0, stl: 0, blk: 0, tov: 0, pf: 0 });
+
+  const totRow = `
+    <tr class="pop-totals">
+      <th scope="row" class="sticky-col">Team / G</th>
+      <td>${totGP}</td>
+      <td class="pop-pts">${pg(tot.pts, totGP)}</td>
+      <td>${pg(tot.fgm, totGP)}-${pg(tot.fga, totGP)}</td>
+      <td class="pop-dim">${pctS(tot.fgm, tot.fga)}</td>
+      <td>${pg(tot.fgm3, totGP)}-${pg(tot.fga3, totGP)}</td>
+      <td class="pop-dim">${pctS(tot.fgm3, tot.fga3)}</td>
+      <td>${pg(tot.ftm, totGP)}-${pg(tot.fta, totGP)}</td>
+      <td class="pop-dim">${pctS(tot.ftm, tot.fta)}</td>
+      <td>${pg(tot.orb + tot.drb, totGP)}</td>
+      <td>${pg(tot.ast, totGP)}</td>
+      <td>${pg(tot.stl, totGP)}</td>
+      <td>${pg(tot.blk, totGP)}</td>
+      <td class="pop-tov">${pg(tot.tov, totGP)}</td>
+    </tr>
+  `;
+
+  const real = getRealTeamRecord(team.id);
+  const rank = rankForTeam(teamId);
+  const head = `
+    <div class="modal-title">
+      <h2 id="team-title">${esc(team.name)}</h2>
+      <p class="modal-sub">
+        ${standing ? `${rank ? `${ordinal(rank)} · ` : ""}<b>${standing.wins}–${standing.losses}</b> · ${avg(standing.pointsFor, standing)} PPG · ${avg(standing.pointsAgainst, standing)} OPP` : ""}
+        ${real ? `<span class="orig-record">Original record ${real.wins}–${real.losses}</span>` : ""}
+      </p>
+    </div>
+    <button type="button" class="icon-btn" id="close-team-popup" aria-label="Close box score">${icons.close()}</button>
+  `;
+  const body = `
+    <p class="table-hint">Season per-game averages. Swipe the table sideways for more.</p>
+    <div class="table-scroll" data-scroll-key="team-table-${esc(teamId)}">
+      <table class="box">
+        <thead>
+          <tr>
+            <th scope="col" class="sticky-col">Player</th><th>GP</th><th>PTS</th>
+            <th>FG</th><th>FG%</th><th>3PT</th><th>3P%</th><th>FT</th><th>FT%</th>
+            <th>REB</th><th>AST</th><th>STL</th><th>BLK</th><th>TOV</th>
+          </tr>
+        </thead>
+        <tbody>${rows}${totRow}</tbody>
+      </table>
+    </div>
+  `;
+  return modal({ key: `team-${teamId}`, backdropId: "team-popup-backdrop", size: "lg", cls: "modal-team", titleId: "team-title", head, body });
+}
+
+function renderChampionshipOverlay(): string {
+  const totalWins = state.seasonHistory.reduce((t, r) => t + r.wins, 0);
+  const totalLosses = state.seasonHistory.reduce((t, r) => t + r.losses, 0);
+  const goldCount = state.seasonHistory.filter((r) => r.rank === 1 && r.outcome !== "champion").length;
+  const silverCount = state.seasonHistory.filter((r) => r.rank === 2).length;
+  const finalRoster = state.seasonHistory[state.seasonHistory.length - 1]?.roster ?? state.userRoster;
+  const outcomeMap: Record<SeasonRecord["outcome"], string> = {
+    promoted: "⬆ Promoted",
+    demoted: "⬇ Demoted",
+    stayed: "— Stayed",
+    champion: "🏆 Champion",
+  };
+  const stats: string[] = [
+    `<div class="cstat"><b>${totalWins}–${totalLosses}</b><span>All-Time Record</span></div>`,
+    `<div class="cstat"><b>${state.seasonHistory.length}</b><span>Seasons</span></div>`,
+  ];
+  if (state.timerFinalMs != null) stats.push(`<div class="cstat"><b>${formatTimer(state.timerFinalMs)}</b><span>Time</span></div>`);
+  if (state.timerFinalMs != null && state.timerPausedMs >= 1000) stats.push(`<div class="cstat is-dim"><b>${formatTimer(state.timerPausedMs)}</b><span>Paused</span></div>`);
+  if (goldCount > 0) stats.push(`<div class="cstat"><b>🥇 ×${goldCount}</b><span>Gold Seasons</span></div>`);
+  if (silverCount > 0) stats.push(`<div class="cstat"><b>🥈 ×${silverCount}</b><span>Silver Seasons</span></div>`);
+  if (state.maxHandicap > 0) stats.push(`<div class="cstat"><b>+${state.maxHandicap}</b><span>Max Handicap</span></div>`);
+  stats.push(`<div class="cstat"><b>${state.lowestDifficulty.charAt(0).toUpperCase() + state.lowestDifficulty.slice(1)}</b><span>Difficulty</span></div>`);
+
+  const head = `
+    <div class="champ-head">
+      <div class="champ-trophy" aria-hidden="true">🏆</div>
+      <div><h2 id="champ-title">Champion</h2><p class="modal-sub">GOAT status achieved in ${state.seasonHistory.length} season${state.seasonHistory.length !== 1 ? "s" : ""}</p></div>
+    </div>
+  `;
+  const body = `
+    <div class="cstats">${stats.join("")}</div>
+    <section class="csection">
+      <div class="csection-head">
+        <h3>Season Timeline</h3>
+        <button type="button" class="btn btn-ghost btn-sm" id="tl-roster-toggle" data-open="${ui.tlRosters ? "1" : "0"}" aria-expanded="${ui.tlRosters}">${ui.tlRosters ? "Hide Rosters ▴" : "Show Rosters ▾"}</button>
+      </div>
+      <ol class="timeline" id="champion-timeline">
+        ${state.seasonHistory.map((r, idx) => {
+          const prev = idx > 0 ? state.seasonHistory[idx - 1] : null;
+          const medal = r.rank === 1 && r.outcome !== "champion" ? "🥇" : r.rank === 2 ? "🥈" : "";
+          return `
+            <li class="tl-item outcome-${r.outcome}">
+              <div class="tl-row">
+                <span class="tl-season">S${r.year}</span>
+                <span class="tl-league">${r.leagueName}</span>
+                <span class="tl-record">${r.wins}–${r.losses}</span>
+                <span class="tl-rank">${medal}${r.rank}/${r.totalTeams}</span>
+                <span class="tl-outcome">${outcomeMap[r.outcome]}</span>
+              </div>
+              ${ui.tlRosters ? `<div class="tl-roster tl-roster-row">${POSITIONS.map((slot) => {
+                const p = r.roster[slot];
+                if (!p) return "";
+                const rp = p as unknown as RealPlayer;
+                const age = rp.age != null ? ` (${rp.age})` : "";
+                const changed = prev && prev.roster[slot]?.id !== p.id;
+                const agedUp = changed && r.agedUpSlots.includes(slot);
+                const cls = agedUp ? " is-aged" : changed ? " is-changed" : "";
+                return `<span class="tl-player${cls}"><b>${slot}</b> ${seasonLabel(p.seasonYear)} ${esc(p.fullName)}${age} · ${p.normalizedRating} OVR</span>`;
+              }).filter(Boolean).join("")}</div>` : ""}
+            </li>
+          `;
+        }).join("")}
+      </ol>
+      ${ui.tlRosters ? `<p class="tl-legend"><span class="is-changed">New signing</span><span class="is-aged">Aged up</span></p>` : ""}
+    </section>
+    <section class="csection">
+      <h3>Championship Roster</h3>
+      <div class="croster">
+        ${POSITIONS.map((slot) => {
+          const player = finalRoster[slot];
+          return `<div class="cslot"><span class="pos-tag">${slot}</span><span class="cslot-name">${player ? `${seasonLabel(player.seasonYear)} ${esc(player.fullName)}` : "Empty"}</span><em>${player ? `${player.normalizedRating} OVR` : ""}</em></div>`;
+        }).join("")}
+      </div>
+    </section>
+  `;
+  const foot = `
+    <button type="button" class="btn btn-primary btn-lg champ-main" id="champ-close">View Standings</button>
+    <a id="champ-restart-same" class="btn btn-secondary btn-lg" href="?seed=${encodeURIComponent(state.seed)}">${icons.refresh(18)} Same Seed</a>
+    <a id="champ-restart-new" class="btn btn-secondary btn-lg" href="${location.pathname}">${icons.shuffle(18)} New Seed</a>
+  `;
+  return modal({ key: "champion", size: "lg", cls: "modal-champion", titleId: "champ-title", head, body, foot });
+}
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+
+function pauseTimerForHelp(): void {
+  if (state.timerPauseStartWall == null) {
+    state.timerPauseStartWall = Date.now();
+  }
+}
+
+function closeHelp(): void {
+  if (state.timerPauseStartWall != null) {
+    state.timerPausedMs += Date.now() - state.timerPauseStartWall;
+    state.timerPauseStartWall = null;
+  }
+  state.helpOpen = false;
+  localStorage.setItem("helpSeen", "1");
+  render();
+}
+
+/** UI-only: forget which player/slot sheet is open (no effect on game rules). */
+function clearSelection(): void {
+  state.selectedPlayerId = null;
+  state.selectedRosterSlot = null;
+  ui.focusPos = null;
+}
+
+/** Expose the action bar height so sheets/drawers stop above it and never hide the primary action. */
+function syncActionBarHeight(): void {
+  const bar = document.querySelector<HTMLElement>(".actionbar");
+  document.documentElement.style.setProperty("--ab-h", `${bar ? bar.offsetHeight : 0}px`);
+}
+
+const DESKTOP_MQ = "(min-width: 1024px) and (min-height: 600px)";
+
+/**
+ * Make everything behind the topmost layer inert (not focusable, not clickable, hidden from assistive tech):
+ * an open modal blocks the whole app; a phone/landscape detail sheet blocks the page behind it but keeps the
+ * action bar (which stays visible above the sheet) usable. On desktop the detail panel is not modal.
+ */
+function applyInert(app: HTMLElement): void {
+  const shell = app.querySelector<HTMLElement>(".app");
+  if (!shell) return;
+  const backdrops = shell.querySelectorAll<HTMLElement>(".modal-backdrop");
+  const top = backdrops.length ? backdrops[backdrops.length - 1] : null;
+  if (top) {
+    Array.from(shell.children).forEach((child) => {
+      if (!child.contains(top)) child.setAttribute("inert", "");
+    });
+    return;
+  }
+  const detail = shell.querySelector<HTMLElement>(".detail.is-open");
+  if (detail && !window.matchMedia(DESKTOP_MQ).matches) {
+    shell.querySelector(".topbar")?.setAttribute("inert", "");
+    shell.querySelectorAll(".content-inner > *:not(.board), .board > *:not(.detail)").forEach((el) => el.setAttribute("inert", ""));
+  }
+}
+
+let lastDesktop: boolean | null = null;
+function onResize(): void {
+  syncActionBarHeight();
+  const desktop = window.matchMedia(DESKTOP_MQ).matches;
+  if (lastDesktop !== null && desktop !== lastDesktop && state.difficultyChosen) render();
+  lastDesktop = desktop;
+}
+
+function closeDetail(): void {
+  state.selectedPlayerId = null;
+  state.selectedRosterSlot = null;
+  render();
+}
+
+function on(selector: string, handler: (el: HTMLElement, e: Event) => void): void {
+  document.querySelectorAll<HTMLElement>(selector).forEach((el) => el.addEventListener("click", (e) => handler(el, e)));
 }
 
 function wireEvents(): void {
-
-  // Help panel
-  document.querySelector("#help-btn")?.addEventListener("click", () => {
-    if (state.timerPauseStartWall == null) {
-      state.timerPauseStartWall = Date.now();
-    }
+  // Help
+  on("#help-btn", () => {
+    pauseTimerForHelp();
     state.helpOpen = true;
     state.helpPage = 1;
     render();
   });
-  const closeHelp = () => {
-    if (state.timerPauseStartWall != null) {
-      state.timerPausedMs += Date.now() - state.timerPauseStartWall;
-      state.timerPauseStartWall = null;
-    }
-    state.helpOpen = false;
-    localStorage.setItem("helpSeen", "1");
-    render();
-  };
-  document.querySelector("#help-close")?.addEventListener("click", closeHelp);
-  document.querySelector("#help-done")?.addEventListener("click", closeHelp);
-  document.querySelector("#help-backdrop")?.addEventListener("click", (e) => {
+  on("#help-close", closeHelp);
+  on("#help-done", closeHelp);
+  on("#help-backdrop", (_el, e) => {
     if ((e.target as HTMLElement).id === "help-backdrop") closeHelp();
   });
-  document.querySelector("#help-page-1")?.addEventListener("click", () => {
-    state.helpPage = 1; render();
-  });
-  document.querySelector("#help-page-2")?.addEventListener("click", () => {
-    state.helpPage = 2; render();
-  });
-  document.querySelector("#help-page-3")?.addEventListener("click", () => {
-    state.helpPage = 3; render();
+  on("#help-page-1", () => { state.helpPage = 1; render(); });
+  on("#help-page-2", () => { state.helpPage = 2; render(); });
+  on("#help-page-3", () => { state.helpPage = 3; render(); });
+  on("[data-help-next]", (el) => { state.helpPage = Number(el.dataset.helpNext) as 1 | 2 | 3; render(); });
+
+  // Settings (pure UI)
+  on("#settings-btn", () => { ui.settingsOpen = true; render(); });
+  on("#settings-close", () => { ui.settingsOpen = false; render(); });
+  on("#settings-backdrop", (_el, e) => {
+    if (e.target === e.currentTarget) { ui.settingsOpen = false; render(); }
   });
 
-  document.querySelectorAll<HTMLButtonElement>("[data-filter]").forEach((button) => {
-    button.addEventListener("click", () => {
-      state.filter = button.dataset.filter as Position | "ALL";
-      render();
-    });
-  });
-  document.querySelector("#stats-pg-btn")?.addEventListener("click", () => {
-    state.statsMode = "pg";
+  // Stats mode
+  on("#stats-pg-btn", () => { state.statsMode = "pg"; render(); });
+  on("#stats-p36-btn", () => { state.statsMode = "p36"; render(); });
+
+  // Pool selection
+  on("[data-select-player]", (el) => {
+    const id = el.dataset.selectPlayer!;
+    state.selectedPlayerId = state.selectedPlayerId === id ? null : id;
+    state.selectedRosterSlot = null;  // clear roster selection when picking from pool
     render();
   });
-  document.querySelector("#stats-p36-btn")?.addEventListener("click", () => {
-    state.statsMode = "p36";
-    render();
-  });
-  document.querySelector("#draft-simple-btn")?.addEventListener("click", () => {
-    state.draftViewMode = "simple";
-    render();
-  });
-  document.querySelector("#draft-advanced-btn")?.addEventListener("click", () => {
-    state.draftViewMode = "advanced";
-    render();
-  });
-  document.querySelectorAll<HTMLButtonElement>("[data-cost-filter]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const c = Number(btn.dataset.costFilter);
-      const idx = state.costFilter.indexOf(c);
-      if (idx >= 0) state.costFilter.splice(idx, 1);
-      else state.costFilter.push(c);
-      render();
-    });
-  });
-  document.querySelectorAll<HTMLButtonElement>("[data-sort]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const key = button.dataset.sort as SortKey;
-      if (state.sortKey === key) state.sortDirection = state.sortDirection === "asc" ? "desc" : "asc";
-      else {
-        state.sortKey = key;
-        state.sortDirection = key === "fullName" ? "asc" : "desc";
-      }
-      render();
-    });
-  });
-  document.querySelectorAll<HTMLSelectElement>("[data-player]").forEach((select) => {
-    select.addEventListener("change", () => {
-      if (!select.value) return;
-      draftPlayer(select.dataset.player!, select.value as Position);
-    });
-  });
-  document.querySelectorAll<HTMLTableRowElement>("[data-select-player]").forEach((row) => {
-    row.addEventListener("click", () => {
-      const id = row.dataset.selectPlayer!;
-      state.selectedPlayerId = state.selectedPlayerId === id ? null : id;
-      state.selectedRosterSlot = null;  // clear roster selection when picking from pool
-      render();
-    });
-  });
-  document.querySelectorAll<HTMLDivElement>("[data-slot-click]").forEach((slotEl) => {
-    slotEl.addEventListener("click", (e) => {
-      // Don't intercept clicks on inner buttons (clear, discount, age-up, replace)
-      if ((e.target as HTMLElement).closest("button")) return;
-      const slot = slotEl.dataset.slotClick as Position;
-      const pick = state.pendingPicks.find((item) => item.slot === slot);
-      const existingPlayer = pick?.player ?? state.userRoster[slot];
-      const selectedPlayer = state.selectedPlayerId ? state.draftPool.find((p) => p.id === state.selectedPlayerId) : null;
-      if (!existingPlayer) {
-        // Empty slot: do nothing on bare click; use the Assign button instead
-      } else if (existingPlayer) {
-        // Occupied slot: toggle stat view
-        const alreadySelected = state.selectedRosterSlot === slot;
-        state.selectedRosterSlot = alreadySelected ? null : slot;
-        state.selectedPlayerId = null;
+
+  // Roster slots
+  on("[data-slot-click]", (el) => {
+    const slot = el.dataset.slotClick as Position;
+    const pick = state.pendingPicks.find((item) => item.slot === slot);
+    const existingPlayer = pick?.player ?? state.userRoster[slot];
+    const selectedPlayer = state.viewMode === "draft" && state.selectedPlayerId ? state.draftPool.find((p) => p.id === state.selectedPlayerId) : null;
+    if (!existingPlayer) {
+      // Empty slot: highlight that position's column in the pool (pure UI)
+      if (state.viewMode === "draft" && !selectedPlayer) {
+        ui.focusPos = ui.focusPos === slot ? null : slot;
         render();
+        document.querySelector(".pool")?.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
       }
-    });
-  });
-  document.querySelectorAll<HTMLButtonElement>("[data-replace-slot]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const slot = btn.dataset.replaceSlot as Position;
-      const selectedPlayer = state.selectedPlayerId ? state.draftPool.find((p) => p.id === state.selectedPlayerId) : null;
-      if (selectedPlayer && selectedPlayer.positions.includes(slot) && state.draftMode !== "complete") {
-        state.selectedPlayerId = null;
-        state.selectedRosterSlot = null;
-        draftPlayer(selectedPlayer.id, slot);
-      }
-    });
-  });
-  document.querySelectorAll<HTMLButtonElement>("[data-age-up]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const slot = btn.dataset.ageUp as Position;
-      const rosterPlayer = state.userRoster[slot] as unknown as RealPlayer;
-      if (!rosterPlayer || state.agedUpSlots.has(slot)) return;
-      const next = getNextSeasonPlayer(rosterPlayer, rosterPlayer.cost);
-      if (!next) return;
-      state.userRoster[slot] = next as unknown as Player;
-      state.agedUpSlots.add(slot);
-      state.selectedRosterSlot = slot;
-      render();
-    });
-  });
-  document.querySelectorAll<HTMLButtonElement>("[data-clear-slot]").forEach((button) => {
-    button.addEventListener("click", () => {
-      state.pendingPicks = state.pendingPicks.filter((pick) => pick.slot !== button.dataset.clearSlot);
+    } else {
+      // Occupied slot: toggle stat view
+      const alreadySelected = state.selectedRosterSlot === slot;
+      state.selectedRosterSlot = alreadySelected ? null : slot;
       state.selectedPlayerId = null;
       render();
-    });
+    }
   });
-  document.querySelectorAll<HTMLButtonElement>("[data-toggle-discount]").forEach((button) => {
-    button.addEventListener("click", () => toggleDiscount(button.dataset.toggleDiscount as Position));
+  on("[data-browse-pos]", (el) => {
+    ui.focusPos = el.dataset.browsePos as Position;
+    state.selectedRosterSlot = null;
+    render();
+    document.querySelector(".pool")?.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
   });
-  document.querySelector("#submit-draft")?.addEventListener("click", submitDraft);
+  on("[data-replace-slot]", (el) => {
+    const slot = el.dataset.replaceSlot as Position;
+    const selectedPlayer = state.selectedPlayerId ? state.draftPool.find((p) => p.id === state.selectedPlayerId) : null;
+    if (selectedPlayer && selectedPlayer.positions.includes(slot) && state.draftMode !== "complete") {
+      state.selectedPlayerId = null;
+      state.selectedRosterSlot = null;
+      ui.focusPos = null;
+      draftPlayer(selectedPlayer.id, slot);
+    }
+  });
+  on("[data-age-up]", (el) => {
+    const slot = el.dataset.ageUp as Position;
+    const rosterPlayer = state.userRoster[slot] as unknown as RealPlayer;
+    if (!rosterPlayer || state.agedUpSlots.has(slot)) return;
+    const next = getNextSeasonPlayer(rosterPlayer, rosterPlayer.cost);
+    if (!next) return;
+    state.userRoster[slot] = next as unknown as Player;
+    state.agedUpSlots.add(slot);
+    state.selectedRosterSlot = slot;
+    render();
+  });
+  on("[data-clear-slot]", (el) => {
+    state.pendingPicks = state.pendingPicks.filter((pick) => pick.slot !== el.dataset.clearSlot);
+    state.selectedPlayerId = null;
+    render();
+  });
+  on("[data-toggle-discount]", (el) => toggleDiscount(el.dataset.toggleDiscount as Position));
+  on("#detail-close", closeDetail);
+  on("#detail-backdrop", closeDetail);
+
+  // Primary actions
+  on("#submit-draft", () => {
+    if (canSubmitDraft()) clearSelection(); // close any sheet before the season starts
+    submitDraft();
+  });
+  on("#next-season", () => {
+    clearSelection();
+    if (state.pendingLeagueChange) { updateCpuRosters(); state.pendingLeagueChange = false; }
+    state.viewMode = "draft";
+    render();
+  });
+
+  // Settings controls
   const multInput = document.querySelector<HTMLInputElement>("#multiplier");
   multInput?.addEventListener("input", () => {
     const v = parseFloat(multInput.value);
     if (!isNaN(v) && v >= 0) state.multiplier = v;
   });
-  document.querySelectorAll<HTMLButtonElement>("[data-diff]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const d = btn.dataset.diff as "casual" | "competitive" | "elite";
-      if (state.difficultyChosen) state.difficultyEverChanged = true;
-      state.difficulty = d;
-      if (difficultyRank(d) < difficultyRank(state.lowestDifficulty)) {
-        state.lowestDifficulty = d;
-      }
-      localStorage.setItem("difficulty", d);
-      render();
-    });
-  });
-  document.querySelector("#next-season")?.addEventListener("click", () => {
-    if (state.pendingLeagueChange) { updateCpuRosters(); state.pendingLeagueChange = false; }
-    state.viewMode = "draft";
-    render();
-  });
-  document.querySelector("#toggle-data-view")?.addEventListener("click", () => {
-    window.open("./data.html", "_blank");
-  });
-  document.querySelector("#close-result")?.addEventListener("click", () => {
-    state.pendingResult = null;
-    render();
-  });
-  document.querySelector("#continue-to-draft")?.addEventListener("click", () => {
-    if (state.pendingLeagueChange) { updateCpuRosters(); state.pendingLeagueChange = false; }
-    state.pendingResult = null;
-    state.viewMode = "draft";
-    render();
-  });
-  document.querySelector("#tl-roster-toggle")?.addEventListener("click", (e) => {
-    const btn = e.currentTarget as HTMLButtonElement;
-    const rows = document.querySelectorAll<HTMLElement>(".tl-roster-row");
-    const showing = btn.dataset.open === "1";
-    rows.forEach((r) => { r.style.display = showing ? "none" : "flex"; });
-    btn.dataset.open = showing ? "0" : "1";
-    btn.textContent = showing ? "Show Rosters ▾" : "Hide Rosters ▴";
-  });
-  document.querySelector("#champ-close")?.addEventListener("click", () => {
-    state.championOverlayDismissed = true;
+  on("[data-diff]", (el) => {
+    const d = el.dataset.diff as "casual" | "competitive" | "elite";
+    if (state.difficultyChosen) state.difficultyEverChanged = true;
+    state.difficulty = d;
+    if (difficultyRank(d) < difficultyRank(state.lowestDifficulty)) {
+      state.lowestDifficulty = d;
+    }
+    localStorage.setItem("difficulty", d);
     render();
   });
 
-  document.querySelectorAll<HTMLButtonElement>("[data-team]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const id = button.dataset.team!;
-      // If standings view and we have box stats, open popup; always update selected
-      if (state.viewMode === "standings" && state.seasonBoxStats) {
-        state.teamPopupId = state.teamPopupId === id ? null : id;
-      }
-      state.selectedTeamId = id;
-      render();
-    });
+  // Results / champion
+  on("#close-result", () => {
+    clearSelection();
+    state.pendingResult = null;
+    render();
   });
-  document.querySelector("#close-team-popup")?.addEventListener("click", () => {
+  on("#tl-roster-toggle", () => { ui.tlRosters = !ui.tlRosters; render(); });
+  on("#champ-close", () => {
+    state.championOverlayDismissed = true;
+    render();
+  });
+  on("#champ-reopen", () => {
+    state.championOverlayDismissed = false;
+    render();
+  });
+
+  // Standings / team popup
+  on("[data-team]", (el) => {
+    const id = el.dataset.team!;
+    // If standings view and we have box stats, open popup; always update selected
+    if (state.viewMode === "standings" && state.seasonBoxStats) {
+      state.teamPopupId = state.teamPopupId === id ? null : id;
+    }
+    state.selectedTeamId = id;
+    render();
+  });
+  on("#close-team-popup", () => {
     state.teamPopupId = null;
     render();
   });
-  document.querySelector("#team-popup-backdrop")?.addEventListener("click", (e) => {
+  on("#team-popup-backdrop", (_el, e) => {
     if (e.target === e.currentTarget) { state.teamPopupId = null; render(); }
   });
-  document.querySelectorAll<HTMLButtonElement>("[data-data-sort]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const key = btn.dataset.dataSort as DataSortKey;
-      if (dataSortKey === key) dataSortDir = dataSortDir === "asc" ? "desc" : "asc";
-      else { dataSortKey = key; dataSortDir = key === "fullName" ? "asc" : "desc"; }
-      render();
-    });
-  });
-  document.querySelectorAll<HTMLButtonElement>("[data-data-tier]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const v = btn.dataset.dataTier!;
-      dataTierFilter = v === "ALL" ? "ALL" : Number(v);
-      render();
-    });
-  });
-  document.querySelectorAll<HTMLButtonElement>("[data-data-pos]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      dataPosFilter = btn.dataset.dataPos as Position | "ALL";
-      render();
-    });
-  });
 }
+
+function prefersReducedMotion(): boolean {
+  return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+}
+
+/** Escape closes the topmost dismissible layer. */
+function onKeydown(e: KeyboardEvent): void {
+  if (e.key !== "Escape" || !state.difficultyChosen) return;
+  if (state.helpOpen) { closeHelp(); return; }
+  if (ui.settingsOpen) { ui.settingsOpen = false; render(); return; }
+  if (state.teamPopupId) { state.teamPopupId = null; render(); return; }
+  if (state.selectedPlayerId || state.selectedRosterSlot) { closeDetail(); }
+}
+
+// ===========================================================================
+// Game logic (unchanged)
+// ===========================================================================
 
 function draftPlayer(playerId: string, slot: Position): void {
   const player = state.draftPool.find((item) => item.id === playerId);
@@ -1240,6 +1545,8 @@ async function runSimulation(): Promise<void> {
   state.isSimulating = true;
   state.viewMode = "standings";
   state.status = "Simulating 82 games per team...";
+  ui.simPlayed = 0; // UI-only progress bar
+  ui.simTotal = 0;
   render();
   const { standings, boxStats } = await simulateSeasonPossession(
     state.teams,
@@ -1248,6 +1555,8 @@ async function runSimulation(): Promise<void> {
     (progress) => {
       state.standings = progress.standings;
       state.status = `Simulating ${progress.gamesPlayed}/${progress.totalGames} games...`;
+      ui.simPlayed = progress.gamesPlayed; // UI-only progress bar
+      ui.simTotal = progress.totalGames;
       render();
     }
   );
@@ -1362,235 +1671,50 @@ function draftRuleText(): string {
   return "Season roster is locked.";
 }
 
-function renderSeasonResultOverlay(record: SeasonRecord): string {
-  const medal = record.rank === 1 ? "🥇" : record.rank === 2 ? "🥈" : "";
-  const outcomeMap: Record<SeasonRecord["outcome"], string> = {
-    promoted: "⬆ PROMOTED",
-    demoted: "⬇ DEMOTED",
-    stayed: "— STAYED",
-    champion: "🏆 CHAMPION",
+// ---------------------------------------------------------------------------
+// Helpers for display
+// ---------------------------------------------------------------------------
+
+/** Return stats scaled to per-36 minutes if statsMode is p36, otherwise per-game. */
+function displayStats(player: Player): typeof player.stats {
+  if (state.statsMode === "pg") return player.stats;
+  const rp = player as unknown as import("./nbaLoader").RealPlayer;
+  const mpg = rp.mpg ?? 0;
+  if (mpg <= 0) return player.stats;
+  const scale = 36 / mpg;
+  const s = player.stats;
+  const rd = (v: number) => Math.round(v * scale * 10) / 10;
+  return {
+    pts:     rd(s.pts),
+    threes:  rd(s.threes),
+    threepa: rd(s.threepa),
+    fga:     rd(s.fga),
+    fgm:     rd(s.fgm),
+    fta:     rd(s.fta),
+    ftm:     rd(s.ftm),
+    orb:     rd(s.orb),
+    drb:     rd(s.drb),
+    reb:     rd(s.reb),
+    ast:     rd(s.ast),
+    stl:     rd(s.stl),
+    blk:     rd(s.blk),
+    tov:     rd(s.tov),
+    pf:      rd(s.pf),
   };
-  const outcomeLabel = outcomeMap[record.outcome];
-  const budgetGained = record.outcome === "promoted" ? 2 : record.outcome === "demoted" ? 0 : 1;
-  const discountsGained = record.rank === 1 ? 2 : record.rank === 2 ? 1 : 0;
-  return `
-    <div class="overlay-backdrop" id="season-result-overlay">
-      <div class="result-card">
-        <div class="result-header">
-          <span class="result-league-badge">${record.leagueName}</span>
-          <span class="result-season-label">Season ${record.year}</span>
-        </div>
-        <div class="result-record">${record.wins}–${record.losses}</div>
-        <div class="result-rank">${medal} #${record.rank} <span class="result-rank-of">of ${record.totalTeams}</span></div>
-        <div class="result-outcome outcome-${record.outcome}">${outcomeLabel}</div>
-        <div class="result-rewards">
-          <span class="result-reward">Budget +${budgetGained}</span>
-          <span class="result-reward">Discounts +${discountsGained}</span>
-        </div>
-        <button class="result-continue" id="close-result">Close</button>
-      </div>
-    </div>
-  `;
 }
 
-function renderTeamPopup(teamId: string): string {
-  const team = state.teams.find((t) => t.id === teamId);
-  if (!team) return "";
-  const standing = state.standings.find((s) => s.teamId === teamId);
-  const lines = state.seasonBoxStats?.get(teamId) ?? [];
-
-  const pct = (m: number, a: number) => a > 0 ? (m / a * 100).toFixed(1) + "%" : "—";
-  const pg  = (v: number, gp: number) => gp > 0 ? (v / gp).toFixed(1) : "0.0";
-
-  const rows = lines
-    .filter((l) => l.gp > 0)
-    .sort((a, b) => {
-      const posOrder: Record<string, number> = { PG: 0, SG: 1, SF: 2, PF: 3, C: 4 };
-      const aPos = (state.teams.find((t) => t.id === teamId)?.roster["PG"]?.id === a.playerId ? "PG"
-        : state.teams.find((t) => t.id === teamId)?.roster["SG"]?.id === a.playerId ? "SG"
-        : state.teams.find((t) => t.id === teamId)?.roster["SF"]?.id === a.playerId ? "SF"
-        : state.teams.find((t) => t.id === teamId)?.roster["PF"]?.id === a.playerId ? "PF"
-        : state.teams.find((t) => t.id === teamId)?.roster["C"]?.id === a.playerId ? "C" : "C");
-      const bPos = (state.teams.find((t) => t.id === teamId)?.roster["PG"]?.id === b.playerId ? "PG"
-        : state.teams.find((t) => t.id === teamId)?.roster["SG"]?.id === b.playerId ? "SG"
-        : state.teams.find((t) => t.id === teamId)?.roster["SF"]?.id === b.playerId ? "SF"
-        : state.teams.find((t) => t.id === teamId)?.roster["PF"]?.id === b.playerId ? "PF"
-        : state.teams.find((t) => t.id === teamId)?.roster["C"]?.id === b.playerId ? "C" : "C");
-      return (posOrder[aPos] ?? 9) - (posOrder[bPos] ?? 9);
-    })
-    .map((l) => {
-      const team = state.teams.find((t) => t.id === teamId);
-      const pos = team ? (POSITIONS.find((p) => team.roster[p]?.id === l.playerId) ?? "—") : "—";
-      return `
-      <tr>
-        <td class="pop-pos">${pos}</td>
-        <td class="pop-name">${l.fullName}</td>
-        <td>${l.gp}</td>
-        <td class="pop-pts">${pg(l.pts, l.gp)}</td>
-        <td>${pg(l.fgm, l.gp)}-${pg(l.fga, l.gp)}</td>
-        <td class="pop-dim">${pct(l.fgm, l.fga)}</td>
-        <td>${pg(l.fgm3, l.gp)}-${pg(l.fga3, l.gp)}</td>
-        <td class="pop-dim">${pct(l.fgm3, l.fga3)}</td>
-        <td>${pg(l.ftm, l.gp)}-${pg(l.fta, l.gp)}</td>
-        <td class="pop-dim">${pct(l.ftm, l.fta)}</td>
-        <td>${pg(l.orb + l.drb, l.gp)}</td>
-        <td>${pg(l.ast, l.gp)}</td>
-        <td>${pg(l.stl, l.gp)}</td>
-        <td>${pg(l.blk, l.gp)}</td>
-        <td class="pop-tov">${pg(l.tov, l.gp)}</td>
-      </tr>
-      </tr>
-    `;
-    }).join("");
-
-  const totGP  = Math.max(...lines.map((l) => l.gp), 1);
-  const tot    = lines.reduce((acc, l) => ({
-    pts: acc.pts + l.pts, fgm: acc.fgm + l.fgm, fga: acc.fga + l.fga,
-    fgm3: acc.fgm3 + l.fgm3, fga3: acc.fga3 + l.fga3,
-    ftm: acc.ftm + l.ftm, fta: acc.fta + l.fta,
-    orb: acc.orb + l.orb, drb: acc.drb + l.drb,
-    ast: acc.ast + l.ast, stl: acc.stl + l.stl, blk: acc.blk + l.blk, tov: acc.tov + l.tov, pf: acc.pf + l.pf,
-  }), { pts:0,fgm:0,fga:0,fgm3:0,fga3:0,ftm:0,fta:0,orb:0,drb:0,ast:0,stl:0,blk:0,tov:0,pf:0 });
-
-  const totRow = `
-    <tr class="pop-totals">
-      <td></td>
-      <td>TEAM / G</td>
-      <td>${totGP}</td>
-      <td class="pop-pts">${pg(tot.pts, totGP)}</td>
-      <td>${pg(tot.fgm, totGP)}-${pg(tot.fga, totGP)}</td>
-      <td class="pop-dim">${pct(tot.fgm, tot.fga)}</td>
-      <td>${pg(tot.fgm3, totGP)}-${pg(tot.fga3, totGP)}</td>
-      <td class="pop-dim">${pct(tot.fgm3, tot.fga3)}</td>
-      <td>${pg(tot.ftm, totGP)}-${pg(tot.fta, totGP)}</td>
-      <td class="pop-dim">${pct(tot.ftm, tot.fta)}</td>
-      <td>${pg(tot.orb + tot.drb, totGP)}</td>
-      <td>${pg(tot.ast, totGP)}</td>
-      <td>${pg(tot.stl, totGP)}</td>
-      <td>${pg(tot.blk, totGP)}</td>
-      <td class="pop-tov">${pg(tot.tov, totGP)}</td>
-    </tr>
-    </tr>
-  `;
-
-  return `
-    <div class="team-popup-backdrop" id="team-popup-backdrop">
-      <div class="team-popup">
-        <div class="team-popup-header">
-          <div>
-            <div class="team-popup-name">${team.name}${(() => { const r = getRealTeamRecord(team.id); return r ? ` <span class="team-popup-orig-record">(Original Record: ${r.wins}–${r.losses})</span>` : ""; })()}</div>
-            ${standing ? `<div class="team-popup-record">${standing.wins}–${standing.losses} · ${avg(standing.pointsFor, standing)} PPG · ${avg(standing.pointsAgainst, standing)} OPP</div>` : ""}
-          </div>
-          <button class="team-popup-close" id="close-team-popup">✕</button>
-        </div>
-        <div class="team-popup-body">
-          <div class="pop-table-wrap">
-            <table class="pop-table">
-              <thead>
-                <tr>
-                  <th>Pos</th><th>Player</th><th>GP</th><th>PTS</th>
-                  <th>FG</th><th>FG%</th>
-                  <th>3PT</th><th>3P%</th>
-                  <th>FT</th><th>FT%</th>
-                  <th>REB</th><th>AST</th><th>STL</th><th>BLK</th><th>TOV</th>
-                </tr>
-              </thead>
-              <tbody>${rows}${totRow}</tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </div>
-  `;
+/** Convert a season-end year to "YY-YY" display.  2010 → "09-10" */
+function seasonLabel(year: number): string {
+  const end = String(year).slice(2);
+  const start = String(year - 1).slice(2);
+  return `${start}-${end}`;
 }
 
-function renderChampionshipOverlay(): string {  const totalWins = state.seasonHistory.reduce((t, r) => t + r.wins, 0);
-  const totalLosses = state.seasonHistory.reduce((t, r) => t + r.losses, 0);
-  const goldCount = state.seasonHistory.filter((r) => r.rank === 1 && r.outcome !== "champion").length;
-  const silverCount = state.seasonHistory.filter((r) => r.rank === 2).length;
-  const finalRoster = state.seasonHistory[state.seasonHistory.length - 1]?.roster ?? state.userRoster;
-
-  return `
-    <div class="overlay-backdrop overlay-champion">
-      <div class="champion-screen">
-        <div class="champion-header">
-          <div class="champion-trophy">🏆</div>
-          <h1>CHAMPION</h1>
-          <p class="champion-subtitle">Completed in ${state.seasonHistory.length} season${state.seasonHistory.length !== 1 ? "s" : ""}</p>
-        </div>
-
-        <div class="champion-stats">
-          <div class="champion-stat"><span>${totalWins}–${totalLosses}</span><label>All-Time Record</label></div>
-          <div class="champion-stat"><span>${state.seasonHistory.length}</span><label>Seasons</label></div>
-          ${state.timerFinalMs != null ? `<div class="champion-stat"><span>${formatTimer(state.timerFinalMs)}</span><label>Time</label></div>` : ""}
-          ${state.timerFinalMs != null && state.timerPausedMs >= 1000 ? `<div class="champion-stat champ-stat-dim"><span>${formatTimer(state.timerPausedMs)}</span><label>Paused</label></div>` : ""}
-          ${goldCount > 0 ? `<div class="champion-stat"><span>🥇 ×${goldCount}</span><label>Gold Seasons</label></div>` : ""}
-          ${silverCount > 0 ? `<div class="champion-stat"><span>🥈 ×${silverCount}</span><label>Silver Seasons</label></div>` : ""}
-          ${state.maxHandicap > 0 ? `<div class="champion-stat"><span>+${state.maxHandicap}</span><label>Max Handicap</label></div>` : ""}
-          <div class="champion-stat"><span>${state.lowestDifficulty.charAt(0).toUpperCase() + state.lowestDifficulty.slice(1)}</span><label>Difficulty</label></div>
-        </div>
-
-        <div class="champion-timeline-wrap">
-          <div class="tl-header">
-            <h2>Season Timeline</h2>
-            <button class="tl-toggle" id="tl-roster-toggle">Show Rosters ▾</button>
-          </div>
-          <div class="champion-timeline" id="champion-timeline">
-            ${state.seasonHistory.map((r, idx) => {
-              const prev = idx > 0 ? state.seasonHistory[idx - 1] : null;
-              const medal = r.rank === 1 && r.outcome !== "champion" ? "🥇" : r.rank === 2 ? "🥈" : "";
-              const outcomeMap: Record<SeasonRecord["outcome"], string> = {
-                promoted: "⬆ Promoted",
-                demoted: "⬇ Demoted",
-                stayed: "— Stayed",
-                champion: "🏆 Champion",
-              };
-              return `
-                <div class="timeline-row outcome-${r.outcome}">
-                  <span class="tl-season">S${r.year}</span>
-                  <span class="tl-league">${r.leagueName}</span>
-                  <span class="tl-record">${r.wins}–${r.losses}</span>
-                  <span class="tl-rank">${medal}${r.rank}/${r.totalTeams}</span>
-                  <span class="tl-outcome">${outcomeMap[r.outcome]}</span>
-                </div>
-                <div class="timeline-roster tl-roster-row" style="display:none">${POSITIONS.map((slot) => {
-                  const p = r.roster[slot];
-                  if (!p) return "";
-                  const rp = p as unknown as import("./nbaLoader").RealPlayer;
-                  const age = rp.age != null ? ` (${rp.age})` : "";
-                  const yr = seasonLabel(p.seasonYear);
-                  const changed = prev && prev.roster[slot]?.id !== p.id;
-                  const agedUp = changed && r.agedUpSlots.includes(slot);
-                  const cls = agedUp ? " tl-rplayer--aged-up" : changed ? " tl-rplayer--changed" : "";
-                  return `<span class="tl-rplayer${cls}"><b>${slot}</b> ${yr} ${p.fullName}${age} – ${p.normalizedRating} OVR</span>`;
-                }).filter(Boolean).join("")}</div>
-              `;
-            }).join("")}
-          </div>
-        </div>
-
-        <div class="champion-roster-wrap">
-          <h2>Championship Roster</h2>
-          <div class="champion-roster">
-            ${POSITIONS.map((slot) => {
-              const player = finalRoster[slot];
-              return `<div class="champion-slot">
-                <b>${slot}</b>
-                <span>${player ? `${seasonLabel(player.seasonYear)} ${player.fullName}` : "Empty"}</span>
-                <em>${player ? `${player.normalizedRating} OVR` : ""}</em>
-              </div>`;
-            }).join("")}
-          </div>
-        </div>
-
-        <div class="champion-actions">
-          <button id="champ-close">✕ View Standings</button>
-          <a id="champ-restart-same" class="btn" href="?seed=${state.seed}">↩ Restart Same Seed</a>
-          <a id="champ-restart-new" class="btn" href="${location.pathname}">✦ New Seed</a>
-        </div>
-      </div>
-    </div>
-  `;
+/** Return the 3-letter team abbreviation for a player, if real data is attached. */
+function teamAbbrForPlayer(player: Player): string {
+  const rp = player as unknown as RealPlayer;
+  if (rp.teamKey) return teamAbbr(rp.teamKey);
+  return "—";
 }
 
 function rankForTeam(teamId: string): number | null {
@@ -1616,7 +1740,13 @@ function setSeedParam(seed: string): void {
   // Show a loading state while JSON is being fetched
   const app = document.querySelector<HTMLDivElement>("#app");
   if (app) {
-    app.innerHTML = `<main class="shell"><section class="topbar"><div><h1>Ball Knowledge</h1><p>Loading NBA data…</p></div></section></main>`;
+    app.innerHTML = `
+      <main class="loading-screen" aria-busy="true">
+        <span class="logo logo-lg" aria-hidden="true">BK</span>
+        <h1>Ball Knowledge</h1>
+        <p>Loading NBA data…</p>
+        <span class="spinner" aria-hidden="true"></span>
+      </main>`;
   }
 
   try {
@@ -1633,6 +1763,9 @@ function setSeedParam(seed: string): void {
     const el = document.querySelector<HTMLElement>("#timer-display");
     if (el) el.textContent = formatTimer(getTimerMs());
   }, 1000);
+
+  document.addEventListener("keydown", onKeydown);
+  window.addEventListener("resize", onResize);
 
   render();
 })();
