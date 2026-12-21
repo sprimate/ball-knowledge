@@ -1,0 +1,12 @@
+{
+  "name": "ball-knowledge-e2e",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Device-matrix UX validation for Ball Knowledge (full game flow, judged like a user). See README.md.",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.56.0"
+  }
+}

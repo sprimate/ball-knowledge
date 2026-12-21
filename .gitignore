@@ -141,3 +141,13 @@ dist
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
+
+# ml/ build outputs (rebuilt by ml/build_dataset.py)
+ml/cache/
+__pycache__/
+
+# e2e device-matrix output (e2e/run.sh)
+e2e/out/
+e2e/out-*/
+e2e/test-results/
+e2e/node_modules/
