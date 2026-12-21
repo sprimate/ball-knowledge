@@ -34,6 +34,10 @@ any UX FAIL, not only on a broken flow), `KEEP_OUT=1` (don't wipe `out/` on a fu
 own device folders), `OUT_DIR`, `FORCE_DEVICE_WIDTH=1` (diagnostic: rewrites the page's `<meta viewport>` to
 `width=device-width` before load, to see what breaks underneath a zoomed-out page; the summary is marked DIAGNOSTIC).
 
+`needless-scroll` (WARN): any scroll container or the page that overflows by 1..64px without hiding at least 16px
+of a control, or whose out-of-view part is only plain text (no controls, no repeated data such as grid cells, rows or
+stat tiles). Real content that doesn't fit (the last grid row on a 320x568 phone, a long box score) is fine.
+
 Exit code: 0 all pass/warn, 1 some UX check failed, 2 some device couldn't finish the game.
 
 A full run (22 device/browser combinations) takes a while: each device simulates 5 seasons. Use `DEVICES` while

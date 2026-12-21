@@ -13,6 +13,9 @@
  *  - covered:       elementFromPoint at the centre of each on-screen target hits that target
  *  - touch-target:  (touch devices) targets < 32x32 effective CSS px -> WARN
  *  - font-size:     (touch devices) text < 11 effective CSS px -> WARN
+ *  - needless-scroll: a scroll container (or the page) that overflows by only 1..64px without hiding >= 16px of a
+ *                   control, or whose hidden overflow is only filler (non-interactive text with no repeated data
+ *                   items like grid cells/rows/tiles) -> WARN
  * "Effective" sizes multiply by visualViewport.scale, so a zoomed-out page reports what the finger/eye gets.
  */
 
@@ -361,6 +364,93 @@ export function auditPage(opts: AuditOptions): AuditResult {
       });
     } else {
       findings.push({ check: "modal", severity: "info", message: `Modal panel fits the viewport (${Math.round(pr.w)}x${Math.round(pr.h)}).` });
+    }
+  }
+
+  // ---------------------------------------------------------------- needless scroll
+  {
+    const SMALL = 64;
+    const INTERACTIVE =
+      'button, a[href], input:not([type="hidden"]), select, textarea, [role="button"], [data-select-player], [data-slot-click], [data-team], [tabindex]:not([tabindex="-1"])';
+    // "Data" = an element that is one of >= 4 same-tag/same-class siblings (grid cells, list rows, stat tiles),
+    // or a table row. Anything else hidden past the fold that isn't interactive counts as filler text.
+    const isData = (el: Element): boolean => {
+      for (let n: Element | null = el; n; n = n.parentElement) {
+        if (n.tagName === "TR" || n.tagName === "TD" || n.tagName === "TH") return true;
+        const parent = n.parentElement;
+        if (!parent) break;
+        const key = `${n.tagName}.${n.getAttribute("class") || ""}`;
+        const same = Array.from(parent.children).filter((c) => `${c.tagName}.${c.getAttribute("class") || ""}` === key).length;
+        if (same >= 4) return true;
+        if (n === el.ownerDocument.body) break;
+      }
+      return false;
+    };
+    const containers: { el: Element; isDoc: boolean }[] = [];
+    const docScrollable =
+      getComputedStyle(de).overflowY !== "hidden" && (!document.body || getComputedStyle(document.body).overflowY !== "hidden");
+    if (docScrollable) containers.push({ el: de, isDoc: true });
+    for (const el of Array.from(document.body.querySelectorAll("*"))) {
+      const cs = getComputedStyle(el);
+      if (!scrollableOverflow(cs.overflowY) && !scrollableOverflow(cs.overflowX)) continue;
+      if (!isVisible(el) || inert(el)) continue;
+      containers.push({ el, isDoc: false });
+    }
+    const needless: string[] = [];
+    for (const { el, isDoc } of containers) {
+      const cs = getComputedStyle(el);
+      const axes: ("y" | "x")[] = [];
+      if (isDoc || scrollableOverflow(cs.overflowY)) axes.push("y");
+      if (isDoc || scrollableOverflow(cs.overflowX)) axes.push("x");
+      for (const axis of axes) {
+        const over = axis === "y" ? el.scrollHeight - el.clientHeight : el.scrollWidth - el.clientWidth;
+        if (over < 1) continue;
+        const label = `${isDoc ? "document" : desc(el).slice(0, 70)} overflows ${axis} by ${over}px`;
+        // What lies beyond the visible edge (at the current scroll position, measured to the end)?
+        const box = isDoc ? { l: 0, t: 0, r: W, b: H } : (() => {
+          const r = el.getBoundingClientRect();
+          return { l: r.left + el.clientLeft, t: r.top + el.clientTop, r: r.left + el.clientLeft + el.clientWidth, b: r.top + el.clientTop + el.clientHeight };
+        })();
+        if (over <= SMALL) {
+          // A small overflow is needless unless it actually hides part of a control (>= 16px of it), e.g. the
+          // last row of a grid that genuinely doesn't fit a small phone. Padding, filler text or a 2px sliver
+          // of a button don't justify a scrollbar.
+          let hiddenOfControl = 0;
+          for (const t of Array.from(el.querySelectorAll(INTERACTIVE))) {
+            const r = t.getBoundingClientRect();
+            if (r.width < 0.5 || r.height < 0.5) continue;
+            const h = axis === "y" ? Math.max(r.bottom - box.b, box.t - r.top, 0) : Math.max(r.right - box.r, box.l - r.left, 0);
+            hiddenOfControl = Math.max(hiddenOfControl, Math.min(h, axis === "y" ? r.height : r.width));
+          }
+          if (hiddenOfControl < 16) needless.push(label);
+          continue;
+        }
+        let hiddenInteractive = 0;
+        let hiddenData = 0;
+        let hiddenText = 0;
+        for (const d of Array.from(el.querySelectorAll("*"))) {
+          const r = d.getBoundingClientRect();
+          if (r.width < 0.5 || r.height < 0.5) continue;
+          const past = axis === "y" ? r.bottom > box.b + 1 || r.top < box.t - 1 : r.right > box.r + 1 || r.left < box.l - 1;
+          if (!past) continue;
+          if (d.matches(INTERACTIVE)) { hiddenInteractive++; continue; }
+          const hasText = Array.from(d.childNodes).some((c) => c.nodeType === 3 && (c.textContent || "").trim());
+          if (!hasText) continue;
+          if (isData(d)) hiddenData++;
+          else hiddenText++;
+        }
+        if (!hiddenInteractive && !hiddenData && hiddenText) {
+          needless.push(`${label}, and everything out of view is plain text (${hiddenText} text element(s), no controls or data)`);
+        }
+      }
+    }
+    if (needless.length) {
+      findings.push({
+        check: "needless-scroll",
+        severity: "warn",
+        message: `${needless.length} scroll container(s) scroll for (almost) nothing: needless scroll.`,
+        items: needless.slice(0, MAX_ITEMS),
+      });
     }
   }
 

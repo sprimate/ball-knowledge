@@ -432,10 +432,12 @@ function renderPoolPanel(): string {
     <section class="panel pool-panel" aria-labelledby="pool-title">
       <div class="panel-head">
         <h2 id="pool-title">Free Agency</h2>
-        <span class="panel-sub">Tap a player to view &amp; sign</span>
+        <span class="pool-legend" aria-hidden="true">
+          <span><i class="lg lg-assigned"></i>Signed</span>
+          <span><i class="lg lg-over"></i>Over budget</span>
+        </span>
       </div>
       ${locked ? `<div class="empty-state">Draft locked. Season is simulating.</div>` : renderPoolGrid()}
-      <p class="pool-note">${draftRuleText()}</p>
     </section>
   `;
 }
@@ -474,11 +476,6 @@ function renderPoolGrid(): string {
       <div class="pool-corner" aria-hidden="true"></div>
       ${colHeads}
       ${rows}
-    </div>
-    <div class="pool-legend" aria-hidden="true">
-      <span><i class="lg lg-assigned"></i>Signed</span>
-      <span><i class="lg lg-over"></i>Over budget</span>
-      ${state.difficulty === "casual" ? `<span><b class="lg-ovr">78</b> OVR</span>` : ""}
     </div>
   `;
 }
@@ -594,7 +591,7 @@ function statsToggle(): string {
 function statTiles(player: Player): string {
   const rows = statRows(player);
   return `
-    <div class="tiles tiles-bio">${rows.slice(0, 5).map(([k, v]) => `<div class="tile"><span>${k}</span><b>${v}</b></div>`).join("")}</div>
+    <p class="bio">${rows.slice(1, 5).map(([k, v]) => `<span>${k} <b>${v}</b></span>`).join("")}</p>
     <div class="tiles">${rows.slice(5).map(([k, v]) => `<div class="tile"><span>${k}</span><b>${v}</b></div>`).join("")}</div>
   `;
 }
@@ -730,6 +727,7 @@ function renderDetail(): { html: string; open: boolean } {
           <li>Rows are cost ($5 to $1), columns are positions.</li>
           <li>Your roster must fit the budget: <b>$${effectiveRosterCost()} / $${state.budget}</b> used.</li>
           <li>Tap a roster slot for discounts, reset and Age Up.</li>
+          <li>${draftRuleText()}</li>
         </ul>
       </div>`
     : `
@@ -838,12 +836,12 @@ function renderSettings(): string {
       <div class="segmented" role="group" aria-label="Difficulty">
         ${(["casual", "competitive", "elite"] as Difficulty[]).map((d) => `<button type="button" class="seg ${state.difficulty === d ? "is-active" : ""}" data-diff="${d}" aria-pressed="${state.difficulty === d}" title="${DIFF_INFO[d].desc}">${DIFF_INFO[d].name}</button>`).join("")}
       </div>
-      <p class="set-hint">${DIFF_INFO[state.difficulty].desc} Your lowest difficulty used is shown when you win.</p>
+      <p class="set-hint">${DIFF_INFO[state.difficulty].desc}</p>
     </section>
     <section class="set-group">
       <h3><label for="multiplier">Handicap</label></h3>
       <input id="multiplier" class="input" type="number" inputmode="decimal" value="${state.multiplier}" step="1" min="0" />
-      <p class="set-hint">Bonus points added to your score after each simulated game (win/loss only). Your highest handicap is shown when you win.</p>
+      <p class="set-hint">Bonus points added to your score each game (win/loss only). Your highest handicap is shown when you win.</p>
     </section>
     <section class="set-group">
       <h3>Seed</h3>
@@ -852,7 +850,7 @@ function renderSettings(): string {
         <a id="restart-same" class="btn btn-secondary btn-lg" href="?seed=${encodeURIComponent(state.seed)}">${icons.refresh(18)} Restart Same</a>
         <a id="restart-new" class="btn btn-secondary btn-lg" href="${location.pathname}">${icons.shuffle(18)} New Seed</a>
       </div>
-      <p class="set-hint">Restart Same replays this exact run. New Seed starts a fresh random game.</p>
+      <p class="set-hint">Restart Same replays this run; New Seed starts a fresh one.</p>
     </section>
   `;
   return modal({ key: "settings", backdropId: "settings-backdrop", size: "sm", cls: "modal-settings", titleId: "settings-title", head, body });
@@ -892,7 +890,7 @@ function renderHelpPanel(): string {
       </div>
       <div class="help-section">
         <h3>🏷️ Discounts</h3>
-        <p>Discounts let you reduce a player's cost by 1 when you sign them during free agency. You earn discounts by finishing <strong>1st or 2nd in any league</strong> at the end of a season. You can apply at most one discount per pick, and once applied the reduced cost is locked in permanently for that player. Tap a newly signed player's slot to apply one.</p>
+        <p>Discounts let you reduce a player's cost by 1 when you sign them during free agency. You earn discounts by finishing <strong>1st or 2nd in any league</strong> at the end of a season. You can apply at most one discount per pick, and once applied the reduced cost is locked in permanently for that player. Unused discounts disappear when the season starts. Tap a newly signed player's slot to apply one.</p>
       </div>
       <div class="help-section">
         <h3>🎯 Handicap</h3>
@@ -924,7 +922,7 @@ function renderHelpPanel(): string {
       </div>
       <div class="help-section">
         <h3>🗂️ League Assignment</h3>
-        <p>Teams are not randomly distributed across leagues. Every team-season in the database is ranked by historical win percentage and split into five tiers from worst to best. Each season, a random sample of teams is drawn from that tier's pool. The table below shows how many are sampled per league, the estimated pool size, and the win percentage range for each tier.</p>
+        <p>Teams are not randomly distributed across leagues. Every team-season in the database is ranked by historical win percentage and split into five tiers from worst to best. Each season, a random sample of teams is drawn from that tier's pool:</p>
         ${(() => {
           const ranges = getTierWinPctRanges();
           const rows = LEAGUES.map((l, i) => {
