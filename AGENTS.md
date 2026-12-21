@@ -39,4 +39,4 @@ puts a commit on staging-ball-knowledge.sprimate.com. The GitHub Pages workflow 
 - Before shipping any UI change run `e2e/run.sh` (README in `e2e/`): Playwright plays the full game to the champion screen
   on 20 phone/tablet/desktop profiles (chromium + webkit) and fails on zoom-out, sideways scroll, clipped/covered or
   offscreen controls and an offscreen primary action. Keep it at 0 FAIL, and look at `e2e/out/<device>/contact.png`.
-  Its selector contract (IDs/data attributes it drives) is listed in `e2e/README.md`; keep those when changing markup.
+  It drives the UI through fixed IDs/data attributes (see `e2e/tests/flow.spec.ts`); keep them when changing markup.
