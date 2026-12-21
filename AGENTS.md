@@ -32,6 +32,16 @@ puts a commit on staging-ball-knowledge.sprimate.com. The GitHub Pages workflow 
 - Docker here is rootless: run containers that write into the repo with `-u 0` (root in the container is `agent` on
   the host). `-u 1000:1000` maps to a subordinate uid and can't write to the worktree.
 
+## UI rule: LOOK at the screens (mandatory for every UI change)
+- Passing code checks is never enough in this project. For every UI change, open the full-size screenshots (not just the
+  contact sheets) of every screen you touched, on at least: the smallest phone (iphone-5, 320x568), a mid phone
+  (iphone-14), a landscape phone (iphone-14-landscape), a tablet (ipad-mini) and a desktop (desktop-1366 and
+  desktop-1920). Say in your delivery reply which screens you looked at.
+- Never acceptable, on any device: text cut off (ellipsis, line-clamp, clipped by a container), controls off screen or
+  covered, and scrollbars where nothing meaningful needs scrolling. Don't use `text-overflow: ellipsis` or
+  `-webkit-line-clamp` for content text: wrap, abbreviate deliberately (e.g. "S. Curry") or resize instead.
+- The e2e harness fails on these too (text-clipped, needless-scroll); keep those checks at FAIL and at 0.
+
 ## UI and mobile validation (`e2e/`)
 - The game UI is mobile-first: app shell in `src/main.ts` (rendering + wiring; game-logic block `draftPlayer`…`draftRuleText`
   is unchanged gameplay), helpers in `src/ui/`, styles in `src/styles.css`. Primary action lives in the always-visible

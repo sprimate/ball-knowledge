@@ -34,8 +34,17 @@ any UX FAIL, not only on a broken flow), `KEEP_OUT=1` (don't wipe `out/` on a fu
 own device folders), `OUT_DIR`, `FORCE_DEVICE_WIDTH=1` (diagnostic: rewrites the page's `<meta viewport>` to
 `width=device-width` before load, to see what breaks underneath a zoomed-out page; the summary is marked DIAGNOSTIC).
 
-`needless-scroll` (WARN): any scroll container or the page that overflows by 1..64px without hiding at least 16px
-of a control, or whose out-of-view part is only plain text (no controls, no repeated data such as grid cells, rows or
+`text-clipped` (FAIL): any visible text cut off: `text-overflow: ellipsis` or `-webkit-line-clamp` actually truncating,
+text overflowing an `overflow:hidden/clip` box, or a text line outside its clipping ancestor (or outside the viewport
+when nothing can scroll it into view), a label sticking out of its own button/link/chip/badge, or a word broken across two lines (names may only
+break at spaces or real hyphens). Text under 11px is a WARN, except player names the app shrank to fit
+(`data-fitted`), which may go down to 10px (9px on screens under 360px).
+
+`grid-align` (FAIL): in the free-agency pool every cell's first line (season · OVR) is a single line and the first
+lines within a cost row line up (±2px).
+
+`needless-scroll` (FAIL): any scroll container or the page that overflows by 1..64px without hiding at least 16px
+of a control or a table/data cell, or whose out-of-view part is only plain text (no controls, no repeated data such as grid cells, rows or
 stat tiles). Real content that doesn't fit (the last grid row on a 320x568 phone, a long box score) is fine.
 
 Exit code: 0 all pass/warn, 1 some UX check failed, 2 some device couldn't finish the game.

@@ -138,9 +138,7 @@ a {
 
 .name-last {
   display: block;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 @media (min-width: 600px) {
@@ -643,17 +641,13 @@ a {
   font-weight: 800;
   font-size: 16px;
   letter-spacing: -0.01em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .brand-sub {
   font-size: 12px;
   color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .topbar-tools {
@@ -849,9 +843,7 @@ a {
 
 .ladder-name {
   max-width: 100%;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .ladder-name .long {
@@ -886,7 +878,6 @@ a {
 
 .slot {
   position: relative;
-  overflow: hidden;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -949,10 +940,6 @@ a {
   font-weight: 700;
   line-height: 1.2;
   overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 .slot-meta {
@@ -1137,10 +1124,6 @@ a {
   line-height: 1.15;
   max-width: 100%;
   overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 
 .cell-ovr {
@@ -1319,9 +1302,7 @@ a {
 .st-name {
   font-size: 14px;
   font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .standing.is-user .st-name {
@@ -1488,9 +1469,7 @@ a {
 .tile b {
   font-size: 15px;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .tiles-bio .tile {
@@ -2316,8 +2295,7 @@ a {
 }
 
 .pop-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .pop-pts {
@@ -2477,9 +2455,7 @@ a {
 .tl-league {
   grid-area: league;
   font-weight: 700;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .tl-record {
@@ -2551,9 +2527,7 @@ a {
 
 .cslot-name {
   font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .cslot em {
@@ -2797,9 +2771,7 @@ a {
 
   .status {
     padding: 6px var(--s3);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
   }
 
   .board {
@@ -2835,8 +2807,8 @@ a {
   }
 
   .slot-name {
-    -webkit-line-clamp: 1;
-  }
+  overflow-wrap: anywhere;
+}
 
 
 
@@ -3409,9 +3381,7 @@ a {
   text-transform: none;
   letter-spacing: 0;
   color: var(--text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 /* Very short landscape (phones on their side): squeeze the detail drawer chrome so stats stay visible */
@@ -3802,7 +3772,7 @@ a {
 
   .view-draft .pool {
     flex: 1 0 auto;
-    grid-template-rows: auto repeat(5, minmax(44px, 72px));
+    grid-template-rows: auto repeat(5, minmax(min-content, 72px));
     align-content: start;
   }
 
@@ -3813,7 +3783,7 @@ a {
 
 @media (min-width: 600px) and (max-width: 1023px) and (min-height: 541px) {
   .view-draft .pool {
-    grid-template-rows: auto repeat(5, minmax(56px, 96px));
+    grid-template-rows: auto repeat(5, minmax(min-content, 96px));
   }
 }
 
@@ -3842,8 +3812,7 @@ a {
     font-size: 13px;
     line-height: 1.25;
     max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
   }
 
   .chip-budget.is-over {
@@ -3977,13 +3946,13 @@ a {
   }
 
   .cell-name {
-    -webkit-line-clamp: 1;
-  }
+  overflow-wrap: anywhere;
+}
 }
 
 @media (max-width: 1023px) and (orientation: portrait), (max-width: 1023px) and (min-height: 541px) {
   .view-draft .pool {
-    grid-template-rows: auto repeat(5, minmax(50px, 72px));
+    grid-template-rows: auto repeat(5, minmax(min-content, 72px));
     min-height: 296px;
   }
 
@@ -3994,7 +3963,7 @@ a {
 
 @media (min-width: 600px) and (max-width: 1023px) and (min-height: 541px) {
   .view-draft .pool {
-    grid-template-rows: auto repeat(5, minmax(56px, 96px));
+    grid-template-rows: auto repeat(5, minmax(min-content, 96px));
     min-height: 340px;
   }
 
@@ -4013,7 +3982,7 @@ a {
   .view-draft .pool {
     flex: 1 1 0;
     min-height: 352px;
-    grid-template-rows: auto repeat(5, minmax(58px, 120px));
+    grid-template-rows: auto repeat(5, minmax(min-content, 120px));
     align-content: start;
   }
 
@@ -4033,4 +4002,709 @@ a {
     padding: 7px 10px;
     line-height: 1.3;
   }
+}
+
+
+/* ==========================================================================
+   No truncated text anywhere: text wraps,
+   rows and cells grow to fit.
+   ========================================================================== */
+.name-last,
+.name-full,
+.cell-name,
+.slot-name {
+  overflow-wrap: anywhere;
+  hyphens: manual;
+}
+
+.box .pop-name {
+  white-space: normal;
+  min-width: 0;
+}
+
+.box tbody th.sticky-col {
+  min-width: 120px;
+}
+
+.ladder-name {
+  text-align: center;
+}
+
+.status {
+  white-space: normal;
+}
+
+.tile b {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+
+/* Very narrow phones: the logo is the brand; the season/league line becomes the title so it fits in full */
+@media (max-width: 374px) {
+  .brand-name {
+    display: none;
+  }
+
+  .brand-sub {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text);
+    line-height: 1.2;
+  }
+}
+
+/* Narrow phones: give the 5 name columns every px so full surnames fit (wrapping only at syllables) */
+@media (max-width: 399px) {
+  .pool {
+    grid-template-columns: 22px repeat(5, minmax(0, 1fr));
+    gap: 3px;
+  }
+
+  .pool-cost {
+    font-size: 12px;
+  }
+
+  .cell {
+    padding: 3px 4px;
+  }
+
+  .cell-name {
+    font-size: 11.5px;
+    letter-spacing: -0.01em;
+  }
+
+  .slots {
+    gap: 4px;
+  }
+
+  .slot {
+    padding-left: 5px;
+    padding-right: 4px;
+  }
+
+  .slot-name {
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 359px) {
+  :root {
+    --pad-x: max(8px, env(safe-area-inset-left));
+    --pad-x-r: max(8px, env(safe-area-inset-right));
+  }
+}
+
+
+/* ==========================================================================
+   Player names (fitted by src/ui/names.ts) and roster age badges
+   ========================================================================== */
+.pname {
+  display: block;
+  max-width: 100%;
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: manual;
+}
+
+.pname.pname-wrap {
+  overflow-wrap: anywhere;
+}
+
+.compare .c-name {
+  display: block;
+  margin: 2px 0 0;
+  font-size: 13px;
+}
+
+.box .pop-name {
+  display: block;
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: 13px;
+}
+
+.cslot-name {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cslot-season {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.cslot-player {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+/* Age badge on roster tiles; with an up-arrow when Age Up is available */
+.age-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--surface-3);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.age-badge .icon {
+  width: 11px;
+  height: 11px;
+  stroke-width: 3;
+}
+
+.age-badge.can-age {
+  background: var(--blue-soft);
+  color: var(--blue);
+  box-shadow: inset 0 0 0 1px rgba(140, 192, 224, 0.45);
+}
+
+.age-badge.is-aged {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.slot-flags {
+  align-items: center;
+}
+
+.slot-meta .flag {
+  align-self: center;
+}
+
+@media (max-width: 399px) {
+  .slots .age-badge {
+    padding: 0 4px;
+  }
+
+  .slot-flags {
+    top: 4px;
+    right: 4px;
+  }
+}
+
+/* Desktop/landscape list tiles: badges sit top-right in a row */
+@media (min-width: 1024px) and (min-height: 600px) {
+  .slot-flags {
+    top: 8px;
+    transform: none;
+    flex-direction: row;
+  }
+
+  .slot {
+    padding-right: 10px;
+  }
+
+  .slot-body {
+    padding-right: 72px;
+  }
+}
+
+/* Pool cell: season (+age) and OVR share the top row; the name gets the lines below */
+.cell-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  column-gap: 4px;
+  width: 100%;
+}
+
+.cell .cell-name {
+  width: 100%;
+}
+
+@media (max-width: 359px) {
+  .cell-meta,
+  .cell-ovr {
+    font-size: 11px;
+  }
+}
+
+/* Stat grid and other detail-body blocks keep their full height (no flex shrinking that would clip rows) */
+.detail-body > * {
+  flex-shrink: 0;
+}
+
+@media (orientation: landscape) and (max-height: 420px) {
+  .box th,
+  .box td {
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+}
+
+/* Short landscape drawer: 18 stats as 9 x 2 so the whole stat block fits without scrolling */
+@media (orientation: landscape) and (max-height: 420px) {
+  .detail .tiles,
+  .tiles {
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+  }
+
+  .tile b {
+    font-size: 14px;
+  }
+}
+
+/* Toolbar: label + Per Game/36 toggle, bio facts on their own row below */
+.detail-toolbar {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.detail-toolbar .bio {
+  flex: 1 0 100%;
+  order: 3;
+}
+
+/* Short landscape: bio replaces the label on the toggle's row */
+@media (orientation: landscape) and (max-height: 420px) {
+  .detail-toolbar:has(.bio) .detail-toolbar-label {
+    display: none;
+  }
+
+  .detail-toolbar .bio {
+    flex: 1 1 auto;
+    order: 0;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 420px) {
+  .detail-body {
+    gap: 4px;
+    padding-top: 4px;
+  }
+
+  .detail-toolbar {
+    row-gap: 4px;
+  }
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+/* < 360px: the cost becomes a thin band above each row so the five name columns get the full width */
+@media (max-width: 359px) {
+  .pool {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    row-gap: 2px;
+  }
+
+  .pool-corner {
+    display: none;
+  }
+
+  .pool-cost {
+    grid-column: 1 / -1;
+    justify-self: start;
+    place-items: start;
+    padding: 4px 2px 0;
+    font-size: 12px;
+    line-height: 1.2;
+  }
+
+  .view-draft .pool {
+    grid-template-rows: none;
+    min-height: 0;
+  }
+}
+
+/* Signed pool cells: keep the check badge clear of the season/OVR row */
+.cell.is-assigned .cell-top {
+  padding-right: 12px;
+}
+
+.cell-badge {
+  width: 17px;
+  height: 17px;
+  top: -6px;
+  right: -6px;
+}
+
+/* Phones (portrait tiles): position label and age badge share a real header row, never overlapping */
+@media (max-width: 599px) {
+  .slots .slot {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas:
+      "pos flags"
+      "body body";
+    align-items: center;
+    column-gap: 2px;
+    row-gap: 3px;
+    align-content: start;
+  }
+
+  .slots .slot-pos {
+    grid-area: pos;
+  }
+
+  .slots .slot-body {
+    grid-area: body;
+  }
+
+  .slots .slot-flags {
+    grid-area: flags;
+    position: static;
+    justify-self: end;
+    transform: none;
+  }
+
+  .slots .age-badge {
+    height: 17px;
+    padding: 0 3px;
+    gap: 0;
+  }
+
+  .slots .age-badge .icon {
+    width: 10px;
+    height: 10px;
+  }
+}
+
+/* Primary buttons: long labels wrap inside the button instead of sticking out */
+.btn-xl .btn-label {
+  white-space: normal;
+  text-align: center;
+  line-height: 1.15;
+}
+
+.btn {
+  max-width: 100%;
+}
+
+/* Check badge sits on the cell's corner (outside the text area); reserve room only on the narrowest phones */
+.cell.is-assigned .cell-top {
+  padding-right: 0;
+}
+
+.cell-badge {
+  width: 16px;
+  height: 16px;
+  top: -9px;
+  right: -9px;
+}
+
+@media (max-width: 359px) {
+  .cell.is-assigned .cell-top {
+    padding-right: 8px;
+  }
+}
+
+/* < 360px band layout: the pool keeps its natural (content) height; rows are never squeezed below their content */
+@media (max-width: 359px) {
+  .view-draft .board,
+  .view-draft .pool-panel,
+  .view-draft .pool {
+    flex: 0 0 auto;
+  }
+
+  .view-draft .pool {
+    height: auto;
+    grid-auto-rows: auto;
+  }
+}
+
+/* ==========================================================================
+   Names never break inside a word: only at spaces and real hyphens.
+   Columns size to the longest word (the font is fitted first, see names.ts).
+   ========================================================================== */
+.pname,
+.cell .pname,
+.slot .pname {
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: normal !important;
+  word-break: normal !important;
+  hyphens: none !important;
+  -webkit-hyphens: none !important;
+}
+
+.pool {
+  grid-template-columns: auto repeat(5, minmax(0, 1fr));
+}
+
+.pool.is-measuring {
+  grid-template-columns: auto repeat(5, minmax(0, 1fr));
+}
+
+.slots {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.slots.is-measuring {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+@media (max-width: 359px) {
+  .pool {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+
+  .pool.is-measuring {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+/* Desktop / landscape: the roster is a single column list */
+@media (min-width: 1024px) and (min-height: 600px), (orientation: landscape) and (max-height: 540px) {
+  .slots,
+  .slots.is-measuring {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ==========================================================================
+   Roster tile header: position label + age badge, with real breathing room.
+   If both don't fit on one line, the badge wraps to its own line, right-aligned.
+   ========================================================================== */
+.slot-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 4px;
+  row-gap: 2px;
+  min-width: 0;
+}
+
+.slot-head .slot-flags {
+  position: static;
+  transform: none;
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
+}
+
+@media (max-width: 599px) {
+  .slots .slot {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
+  }
+
+  .slots .age-badge {
+    height: 18px;
+    padding: 0 3px;
+    font-size: 11px;
+    gap: 0;
+  }
+
+  .slots .age-badge .icon {
+    width: 9px;
+    height: 9px;
+  }
+}
+
+@media (max-width: 359px) {
+  .slots .slot {
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+}
+
+/* Desktop list tiles and short-landscape list tiles: header on the right like before */
+@media (min-width: 1024px) and (min-height: 600px), (orientation: landscape) and (max-height: 540px) {
+  .slot {
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 8px;
+  }
+
+  .slot-head {
+    display: contents;
+  }
+
+  .slot-head .slot-pos {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .slot-head .slot-flags {
+    grid-column: 3;
+    grid-row: 1;
+    align-self: start;
+  }
+
+  .slot-body {
+    grid-column: 2;
+    grid-row: 1;
+    padding-right: 0;
+  }
+}
+
+/* Only a name's longest word may widen a pool/roster column: other parts contribute no intrinsic width. */
+.cell .cell-top,
+.slots .slot-head,
+.slots .slot-meta,
+.slots .slot-empty {
+  contain: inline-size;
+}
+
+.slot-head .slot-flags {
+  flex-direction: row;
+}
+
+/* Narrow phones: tighter pool gaps and cell padding so long surnames fit at 10px or more */
+@media (max-width: 399px) {
+  .pool,
+  .pool.is-measuring {
+    column-gap: 2px;
+  }
+
+  .cell {
+    padding-left: 3px;
+    padding-right: 3px;
+  }
+}
+
+/* Portrait phones: a little less vertical chrome so the draft screen fits mid-size phones exactly */
+@media (max-width: 599px) {
+  .content-inner {
+    padding-top: 8px;
+    gap: 8px;
+  }
+
+  .panel-head {
+    margin-bottom: 6px;
+  }
+}
+
+/* < 400px: the age badge sits as a tag on the tile's top-right border, so the position label always has the
+   header line to itself (no jamming, every tile looks the same). */
+@media (max-width: 399px) {
+  .slots {
+    padding-top: 9px;
+  }
+
+  .slots .slot-head .slot-flags {
+    position: absolute;
+    top: -9px;
+    right: 4px;
+    margin: 0;
+    z-index: 1;
+  }
+
+  .slots .age-badge {
+    background: #2a2c31;
+    box-shadow: 0 0 0 2px var(--surface);
+    padding: 0 4px;
+  }
+
+  .slots .age-badge.can-age,
+  .slots .age-badge.is-aged {
+    background: #1e2a33;
+    box-shadow: 0 0 0 2px var(--surface), inset 0 0 0 1px rgba(140, 192, 224, 0.45);
+  }
+}
+
+@media (max-width: 399px) {
+  .content-inner {
+    padding-top: 6px;
+    gap: 6px;
+  }
+}
+
+/* Narrow phones: season and OVR stay on one line in narrow columns (wrap is only a fallback) */
+@media (max-width: 399px) {
+  .cell-top {
+    column-gap: 2px;
+  }
+
+  .cell-meta,
+  .cell-ovr {
+    font-size: 11px;
+    letter-spacing: -0.01em;
+  }
+}
+
+/* ==========================================================================
+   Pool cells: identical structure in every cell, top-aligned, so the meta lines of a row line up.
+   The season · OVR meta line never wraps.
+   ========================================================================== */
+.cell {
+  justify-content: flex-start;
+}
+
+.cell .cell-top {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.cell .cell-meta,
+.cell .cell-ovr {
+  white-space: nowrap;
+  flex: none;
+}
+
+/* Up to 399px: cost labels become a band above each row so the five name columns get the full width. */
+@media (max-width: 399px) {
+  .pool,
+  .pool.is-measuring {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    row-gap: 2px;
+  }
+
+  .pool-corner {
+    display: none;
+  }
+
+  .pool-cost {
+    grid-column: 1 / -1;
+    justify-self: start;
+    place-items: start;
+    padding: 4px 2px 0;
+    font-size: 12px;
+    line-height: 1.2;
+  }
+
+  .view-draft .pool {
+    grid-template-rows: none;
+    min-height: 0;
+    flex: 0 0 auto;
+    height: auto;
+    grid-auto-rows: auto;
+  }
+
+  .view-draft .board,
+  .view-draft .pool-panel {
+    flex: 0 0 auto;
+  }
+
+  .cell .cell-top {
+    column-gap: 3px;
+  }
+}
+
+/* Meta-line compaction, applied to the whole pool at once by fitPoolMeta() so every cell has the same line:
+   level 1 drops the " OVR" suffix, level 2 also drops the age (it is in the player sheet), level 3 tightens. */
+.pool.meta-1 .cell-ovr small,
+.pool.meta-2 .cell-ovr small,
+.pool.meta-3 .cell-ovr small,
+.pool.meta-2 .cell-age,
+.pool.meta-3 .cell-age {
+  display: none !important;
+}
+
+.pool.meta-3 .cell .cell-top {
+  column-gap: 2px;
+  letter-spacing: -0.02em;
 }

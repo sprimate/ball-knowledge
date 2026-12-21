@@ -12,9 +12,16 @@
  *  - modal:         an open modal's panel fits the viewport (scrolls internally if it has to)
  *  - covered:       elementFromPoint at the centre of each on-screen target hits that target
  *  - touch-target:  (touch devices) targets < 32x32 effective CSS px -> WARN
- *  - font-size:     (touch devices) text < 11 effective CSS px -> WARN
- *  - needless-scroll: a scroll container (or the page) that overflows by only 1..64px without hiding >= 16px of a
- *                   control, or whose hidden overflow is only filler (non-interactive text with no repeated data
+ *  - font-size:     (touch devices) text < 11 effective CSS px -> WARN (player names the app fitted, marked
+ *                   data-fitted, may go down to 10px, 9px on screens narrower than 360px)
+ *  - text-clipped:  text cut off: ellipsis/line-clamp truncation, text overflowing an overflow:hidden/clip box, a
+ *                   text line outside its clipping ancestor or the viewport (when no scrollable ancestor), or a
+ *                   label sticking out of its own control (button, link, chip, badge), or a word broken across
+ *                   lines (soft hyphen, break-anywhere) -> FAIL
+ *  - grid-align (FAIL): in the free-agency pool each cell's first line (season · OVR) is one line, and the first
+ *                   lines of a cost row line up within 2px
+ *  - needless-scroll (FAIL): a scroll container (or the page) that overflows by only 1..64px without hiding >= 16px of a
+ *                   control or table/data cell, or whose hidden overflow is only filler (non-interactive text with no repeated data
  *                   items like grid cells/rows/tiles) -> WARN
  * "Effective" sizes multiply by visualViewport.scale, so a zoomed-out page reports what the finger/eye gets.
  */
@@ -367,6 +374,151 @@ export function auditPage(opts: AuditOptions): AuditResult {
     }
   }
 
+  // ---------------------------------------------------------------- clipped text
+  {
+    const clipped: string[] = [];
+    const clips = (v: string) => v === "hidden" || v === "clip";
+    const seenEl = new Set<Element>();
+    const walker = document.createTreeWalker(scopeRoot, NodeFilter.SHOW_TEXT);
+    let tn: Node | null;
+    while ((tn = walker.nextNode())) {
+      const text = (tn.textContent || "").replace(/\s+/g, " ").trim();
+      if (!text) continue;
+      const el = tn.parentElement;
+      if (!el || el.closest("script,style,noscript,svg,title")) continue;
+      if (!isVisible(el) || inert(el)) continue;
+      const er = el.getBoundingClientRect();
+      if (er.width <= 1.5 || er.height <= 1.5) continue; // visually-hidden (sr-only) text
+      const cs = getComputedStyle(el);
+      const where = `${desc(el).split(" ")[0]} "${text.slice(0, 40)}"`;
+      let reason = "";
+      if (!seenEl.has(el)) {
+        seenEl.add(el);
+        const lineClamp = (cs as any).webkitLineClamp || cs.getPropertyValue("-webkit-line-clamp");
+        if (lineClamp && lineClamp !== "none" && el.scrollHeight > el.clientHeight + 1) reason = `line-clamp ${lineClamp} hides lines (${el.scrollHeight}>${el.clientHeight}px)`;
+        else if (cs.textOverflow === "ellipsis" && el.scrollWidth > el.clientWidth + 1) reason = `ellipsis truncation (${el.scrollWidth}>${el.clientWidth}px)`;
+        else if (clips(cs.overflowX) && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1) reason = `overflows its overflow:${cs.overflowX} box horizontally (${el.scrollWidth}>${el.clientWidth}px)`;
+        else if (clips(cs.overflowY) && el.clientHeight > 0 && el.scrollHeight > el.clientHeight + 1) reason = `overflows its overflow:${cs.overflowY} box vertically (${el.scrollHeight}>${el.clientHeight}px)`;
+      }
+      if (!reason) {
+        // Each rendered line of the text must lie inside its nearest clipping ancestor (or the viewport).
+        const range = document.createRange();
+        range.selectNodeContents(tn);
+        const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0.5 && r.height > 0.5);
+        let box: { l: number; t: number; r: number; b: number; who: string } | null = null;
+        let scrollable = false;
+        for (let a: Element | null = el; a && a !== document.documentElement; a = a.parentElement) {
+          const acs = getComputedStyle(a);
+          if (scrollableOverflow(acs.overflowX) || scrollableOverflow(acs.overflowY)) { scrollable = true; break; }
+          if (clips(acs.overflowX) || clips(acs.overflowY)) {
+            const ar = a.getBoundingClientRect();
+            box = {
+              l: clips(acs.overflowX) ? ar.left + a.clientLeft : -Infinity,
+              r: clips(acs.overflowX) ? ar.left + a.clientLeft + a.clientWidth : Infinity,
+              t: clips(acs.overflowY) ? ar.top + a.clientTop : -Infinity,
+              b: clips(acs.overflowY) ? ar.top + a.clientTop + a.clientHeight : Infinity,
+              who: desc(a).split(" ")[0],
+            };
+            break;
+          }
+          if (acs.position === "fixed") break;
+        }
+        for (const r of rects) {
+          // Glyph boxes (font ascent+descent) are taller than a tight line-height, so vertically a line only counts as
+          // cut when more than a quarter of it is outside; horizontally 1px.
+          const ty = Math.max(1, r.height * 0.25);
+          if (box && (r.left < box.l - 1 || r.right > box.r + 1 || r.top < box.t - ty || r.bottom > box.b + ty)) {
+            reason = `text line ${fmt({ l: r.left, t: r.top, r: r.right, b: r.bottom })} is clipped by ${box.who}`;
+            break;
+          }
+          if (!box && !scrollable && (r.left < view.l - 1 || r.right > view.r + 1 || r.top < view.t - ty || r.bottom > view.b + ty)) {
+            reason = `text line ${fmt({ l: r.left, t: r.top, r: r.right, b: r.bottom })} is outside the viewport`;
+            break;
+          }
+        }
+      }
+      if (!reason) {
+        // Text must also stay inside its own control box (a button label wider than the button sticks out even
+        // when nothing clips it).
+        const ctl = el.closest('button, a, [role="button"], .chip, .badge, .age-badge, .flag');
+        if (ctl && isVisible(ctl)) {
+          const cr = ctl.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(tn);
+          for (const r of Array.from(range.getClientRects())) {
+            if (r.width < 0.5) continue;
+            const ty = Math.max(1, r.height * 0.25);
+            if (r.left < cr.left - 1 || r.right > cr.right + 1 || r.top < cr.top - ty || r.bottom > cr.bottom + ty) {
+              reason = `text line ${fmt({ l: r.left, t: r.top, r: r.right, b: r.bottom })} sticks out of its control ${desc(ctl).split(" ")[0]} ${fmt({ l: cr.left, t: cr.top, r: cr.right, b: cr.bottom })}`;
+              break;
+            }
+          }
+        }
+      }
+      if (!reason) {
+        // A word must never be split across lines (soft hyphen / overflow-wrap:anywhere / break-all).
+        // Real break opportunities are spaces and real hyphens, so split on those and check each piece.
+        const raw = tn.textContent || "";
+        if (raw.includes("\u00AD")) reason = "contains a soft hyphen (word may be broken mid-word)";
+        else {
+          const re = /[^\s-]+-?/g;
+          let m: RegExpExecArray | null;
+          while ((m = re.exec(raw)) && !reason) {
+            if (m[0].replace(/-$/, "").length < 2) continue;
+            const wr = document.createRange();
+            wr.setStart(tn, m.index);
+            wr.setEnd(tn, m.index + m[0].length);
+            const tops = new Set(Array.from(wr.getClientRects()).filter((r) => r.width > 0.5).map((r) => Math.round(r.top)));
+            if (tops.size > 1) reason = `word "${m[0]}" is broken across ${tops.size} lines`;
+          }
+        }
+      }
+      if (reason) clipped.push(`${where}: ${reason}`);
+    }
+    if (clipped.length) {
+      findings.push({ check: "text-clipped", severity: "fail", message: `${clipped.length} text element(s) are cut off.`, items: clipped.slice(0, MAX_ITEMS) });
+    }
+  }
+
+  // ---------------------------------------------------------------- pool grid alignment (app-specific)
+  {
+    // In the free-agency pool every cell's first line (season · OVR) must be a single line, and within one cost row
+    // those first lines must line up (top within 2px).
+    const problems: string[] = [];
+    const cells = Array.from(document.querySelectorAll<HTMLElement>("[data-select-player][data-cost]")).filter(
+      (c) => isVisible(c) && !inert(c),
+    );
+    const rows = new Map<string, { cell: HTMLElement; top: number }[]>();
+    for (const cell of cells) {
+      const meta = cell.firstElementChild as HTMLElement | null;
+      if (!meta || !isVisible(meta)) continue;
+      const mr = meta.getBoundingClientRect();
+      // Count rendered text lines: distinct vertical bands of the text's line boxes.
+      const range = document.createRange();
+      range.selectNodeContents(meta);
+      const bands: number[] = [];
+      for (const r of Array.from(range.getClientRects())) {
+        if (r.width < 0.5 || r.height < 0.5) continue;
+        const mid = (r.top + r.bottom) / 2;
+        if (!bands.some((b) => Math.abs(b - mid) < r.height * 0.6)) bands.push(mid);
+      }
+      if (bands.length > 1) problems.push(`${desc(cell).slice(0, 70)}: first line "${(meta.textContent || "").replace(/\s+/g, " ").trim()}" wraps onto ${bands.length} lines`);
+      const key = cell.dataset.cost ?? "";
+      const list = rows.get(key) ?? [];
+      list.push({ cell, top: mr.top });
+      rows.set(key, list);
+    }
+    for (const [cost, list] of rows) {
+      if (list.length < 2) continue;
+      const tops = list.map((x) => x.top);
+      const spread = Math.max(...tops) - Math.min(...tops);
+      if (spread > 2) problems.push(`row $${cost}: first lines of the cells are not aligned (tops differ by ${Math.round(spread)}px)`);
+    }
+    if (problems.length) {
+      findings.push({ check: "grid-align", severity: "fail", message: `${problems.length} pool grid alignment problem(s).`, items: problems.slice(0, MAX_ITEMS) });
+    }
+  }
+
   // ---------------------------------------------------------------- needless scroll
   {
     const SMALL = 64;
@@ -412,11 +564,16 @@ export function auditPage(opts: AuditOptions): AuditResult {
           return { l: r.left + el.clientLeft, t: r.top + el.clientTop, r: r.left + el.clientLeft + el.clientWidth, b: r.top + el.clientTop + el.clientHeight };
         })();
         if (over <= SMALL) {
-          // A small overflow is needless unless it actually hides part of a control (>= 16px of it), e.g. the
+          // A small overflow is needless unless it actually hides part of a control or data cell (>= 16px of it), e.g. the
           // last row of a grid that genuinely doesn't fit a small phone. Padding, filler text or a 2px sliver
           // of a button don't justify a scrollbar.
           let hiddenOfControl = 0;
-          for (const t of Array.from(el.querySelectorAll(INTERACTIVE))) {
+          const meaningful = Array.from(el.querySelectorAll(INTERACTIVE)).concat(
+            Array.from(el.querySelectorAll("*")).filter(
+              (d) => Array.from(d.childNodes).some((c) => c.nodeType === 3 && (c.textContent || "").trim()) && isData(d),
+            ),
+          );
+          for (const t of meaningful) {
             const r = t.getBoundingClientRect();
             if (r.width < 0.5 || r.height < 0.5) continue;
             const h = axis === "y" ? Math.max(r.bottom - box.b, box.t - r.top, 0) : Math.max(r.right - box.r, box.l - r.left, 0);
@@ -447,7 +604,7 @@ export function auditPage(opts: AuditOptions): AuditResult {
     if (needless.length) {
       findings.push({
         check: "needless-scroll",
-        severity: "warn",
+        severity: "fail",
         message: `${needless.length} scroll container(s) scroll for (almost) nothing: needless scroll.`,
         items: needless.slice(0, MAX_ITEMS),
       });
@@ -469,7 +626,10 @@ export function auditPage(opts: AuditOptions): AuditResult {
       if (parent.closest("script,style,noscript")) continue;
       if (!isVisible(parent) || inert(parent)) continue;
       const fs = parseFloat(getComputedStyle(parent).fontSize) * scale;
-      if (fs < opts.minFont) {
+      // Player names deliberately fitted by the app (data-fitted) may go down to 10px, 9px on screens < 360px.
+      const fitted = !!parent.closest("[data-fitted]");
+      const floor = fitted ? (window.innerWidth < 360 ? 9 : 10) : opts.minFont;
+      if (fs < floor - 0.01) {
         const key = Math.round(fs * 10) / 10;
         const list = bySize.get(key) ?? [];
         if (list.length < 4) list.push(`"${text.slice(0, 30)}" (${desc(parent).split(" ")[0]})`);

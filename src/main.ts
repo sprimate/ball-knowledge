@@ -6,7 +6,8 @@ import { Rng } from "./rng";
 import { simulateSeason, simulateSeasonPossession } from "./sim";
 import { DraftMode, DraftPick, Player, PlayerSeasonLine, Position, Roster, SeasonBoxStats, SeasonRecord, SortKey, Standing, Team } from "./types";
 import { icons } from "./ui/icons";
-import { esc, lastName, ordinal, shortName } from "./ui/format";
+import { esc, ordinal } from "./ui/format";
+import { fitNames, pname } from "./ui/names";
 import { captureUi, restoreUi } from "./ui/dom";
 
 type GameState = {
@@ -198,6 +199,7 @@ function render(): void {
   wireEvents();
   syncActionBarHeight();
   applyInert(app);
+  fitNames(app);
   restoreUi(app, snap);
 }
 
@@ -286,7 +288,7 @@ function renderTopbar(): string {
         <span class="logo" aria-hidden="true">BK</span>
         <div class="brand-text">
           <span class="brand-name">Ball Knowledge</span>
-          <span class="brand-sub">Season ${state.seasonYear} · ${league.name}</span>
+          <span class="brand-sub"><span class="nowrap">Season ${state.seasonYear} ·</span> <span class="nowrap">${league.name}</span></span>
         </div>
       </div>
       <div class="topbar-tools">
@@ -384,10 +386,15 @@ function renderSlot(slot: Position): string {
   const rp = player as unknown as RealPlayer | null;
   const flags: string[] = [];
   if (pick) flags.push(`<span class="flag flag-new" title="New signing (not locked in yet)">New</span>`);
-  if (discount > 0) flags.push(`<span class="flag flag-disc" title="Discount applied">−$${discount}</span>`);
-  else if (showDiscountToggle) flags.push(`<span class="flag flag-disc-avail" title="Discount available">${icons.tag(12)}</span>`);
-  if (state.agedUpSlots.has(slot)) flags.push(`<span class="flag flag-aged" title="Aged up this offseason">Aged</span>`);
-  else if (canAgeUp) flags.push(`<span class="flag flag-age" title="Age Up available">${icons.arrowUp(12)}</span>`);
+  // Age badge (top-right). With an up-arrow when Age Up is available for this slot; marked after aging up.
+  if (player && rp?.age != null) {
+    if (state.agedUpSlots.has(slot)) flags.push(`<span class="age-badge is-aged" title="Aged up this offseason (age ${rp.age})">${rp.age}${icons.check(11)}</span>`);
+    else if (canAgeUp) flags.push(`<span class="age-badge can-age" title="Age ${rp.age}: Age Up available (tap the tile)">${rp.age}${icons.arrowUp(11)}</span>`);
+    else flags.push(`<span class="age-badge" title="Age ${rp.age}">${rp.age}</span>`);
+  }
+  const discFlag = discount > 0
+    ? `<span class="flag flag-disc" title="Discount applied">−$${discount}</span>`
+    : showDiscountToggle ? `<span class="flag flag-disc-avail" title="Discount available (tap the tile)">${icons.tag(12)}</span>` : "";
   const classes = [
     "slot",
     player ? "is-filled" : "is-empty",
@@ -399,14 +406,13 @@ function renderSlot(slot: Position): string {
   const label = player ? `${slot}: ${player.fullName}, $${Math.max(0, player.cost - discount)}` : `${slot}: open slot`;
   return `
     <button type="button" class="${classes}" data-slot-click="${slot}" aria-label="${esc(label)}" aria-pressed="${isSlotSelected}">
-      <span class="slot-pos">${slot}</span>
+      <span class="slot-head"><span class="slot-pos">${slot}</span>${flags.length ? `<span class="slot-flags">${flags.join("")}</span>` : ""}</span>
       ${player
         ? `<span class="slot-body">
-            <span class="slot-name"><span class="name-last">${esc(lastName(player.fullName))}</span><span class="name-full">${esc(player.fullName)}</span></span>
-            <span class="slot-meta"><span class="slot-season">${seasonLabel(player.seasonYear)}${rp?.age != null ? `<span class="slot-age"> · ${rp.age}</span>` : ""}</span><span class="slot-cost">${slotCostHtml(player, discount)}</span>${state.difficulty === "casual" ? `<span class="slot-ovr">${player.normalizedRating}</span>` : ""}</span>
+            ${pname(player.fullName, "slot-name")}
+            <span class="slot-meta"><span class="slot-season">${seasonLabel(player.seasonYear)}</span><span class="slot-cost">${slotCostHtml(player, discount)}</span>${discFlag}${state.difficulty === "casual" ? `<span class="slot-ovr">${player.normalizedRating}</span>` : ""}</span>
           </span>`
         : `<span class="slot-body"><span class="slot-empty">${eligible ? "Assign here" : "Open"}</span></span>`}
-      ${flags.length ? `<span class="slot-flags">${flags.join("")}</span>` : ""}
     </button>
   `;
 }
@@ -462,9 +468,8 @@ function renderPoolGrid(): string {
       const label = `${player.fullName}, ${seasonLabel(player.seasonYear)}, ${player.positions.join("/")}, $${cost}${over ? ", over budget" : ""}${assigned ? `, signed at ${assigned.slot}` : ""}`;
       return `
         <button type="button" class="${cls}" role="gridcell" data-select-player="${player.id}" data-pos="${pos}" data-cost="${cost}" aria-label="${esc(label)}" aria-pressed="${isSelected}">
-          <span class="cell-meta">${seasonLabel(player.seasonYear)}${rp.age != null ? `<span class="cell-age"> · ${rp.age}</span>` : ""}</span>
-          <span class="cell-name"><span class="name-last">${esc(lastName(player.fullName))}</span><span class="name-full">${esc(player.fullName)}</span></span>
-          ${state.difficulty === "casual" ? `<span class="cell-ovr">${player.normalizedRating}<small> OVR</small></span>` : ""}
+          <span class="cell-top"><span class="cell-meta">${seasonLabel(player.seasonYear)}${rp.age != null ? `<span class="cell-age"> · ${rp.age}</span>` : ""}</span>${state.difficulty === "casual" ? `<span class="cell-ovr">${player.normalizedRating}<small> OVR</small></span>` : ""}</span>
+          ${pname(player.fullName, "cell-name")}
           ${assigned ? `<span class="cell-badge" title="Signed at ${assigned.slot}">${icons.check(12)}</span>` : ""}
         </button>
       `;
@@ -588,10 +593,13 @@ function statsToggle(): string {
   `;
 }
 
+function statBio(player: Player): string {
+  return `<p class="bio">${statRows(player).slice(1, 5).map(([k, v]) => `<span>${k} <b>${v}</b></span>`).join("")}</p>`;
+}
+
 function statTiles(player: Player): string {
   const rows = statRows(player);
   return `
-    <p class="bio">${rows.slice(1, 5).map(([k, v]) => `<span>${k} <b>${v}</b></span>`).join("")}</p>
     <div class="tiles">${rows.slice(5).map(([k, v]) => `<div class="tile"><span>${k}</span><b>${v}</b></div>`).join("")}</div>
   `;
 }
@@ -603,7 +611,7 @@ function compareTable(mine: Player, theirs: Player, mineCost: string): string {
   const b = statRows(theirs);
   return `
     <table class="compare">
-      <thead><tr><th scope="col"><span class="sr-only">Stat</span></th><th scope="col" class="c-team">Your Team<span class="c-name">${esc(lastName(mine.fullName))}</span></th><th scope="col" class="c-fa">Free Agent<span class="c-name">${esc(lastName(theirs.fullName))}</span></th></tr></thead>
+      <thead><tr><th scope="col"><span class="sr-only">Stat</span></th><th scope="col" class="c-team">Your Team${pname(mine.fullName, "c-name")}</th><th scope="col" class="c-fa">Free Agent${pname(theirs.fullName, "c-name")}</th></tr></thead>
       <tbody>
         ${head.map(([k, x, y]) => `<tr class="c-id"><th scope="row">${k}</th><td>${x}</td><td>${y}</td></tr>`).join("")}
         ${a.map(([k, v], i) => `<tr${i === 5 ? ` class="sep"` : ""}><th scope="row">${k}</th><td>${v}</td><td>${b[i][1]}</td></tr>`).join("")}
@@ -665,7 +673,7 @@ function renderDetail(): { html: string; open: boolean } {
       ${comparing ? `<div class="mini-pair">${miniCard(occupant!, "Your Team", slotCostHtml(occupant!, occInfo!.discount))}${miniCard(selected, "Free Agent", `<span class="cost-now">$${selected.cost}</span>`)}</div>` : ""}
       ${isElite
         ? `<p class="muted-note">Elite difficulty: stats are hidden.</p>`
-        : `<div class="detail-toolbar"><span class="detail-toolbar-label">${comparing ? `Compare at ${primary}` : "Season stats"}</span>${statsToggle()}</div>
+        : `<div class="detail-toolbar"><span class="detail-toolbar-label">${comparing ? `Compare at ${primary}` : "Season stats"}</span>${statsToggle()}${comparing ? "" : statBio(selected)}</div>
            ${comparing ? compareTable(occupant!, selected, slotCostHtml(occupant!, occInfo!.discount)) : statTiles(selected)}`}
     `;
     const slots = selected.positions.filter((slot) => canAssign);
@@ -704,7 +712,7 @@ function renderDetail(): { html: string; open: boolean } {
       ${notes.length ? `<div class="notes">${notes.map((n) => `<p>${n}</p>`).join("")}</div>` : ""}
       ${isElite
         ? `<p class="muted-note">Elite difficulty: stats are hidden.</p>`
-        : `<div class="detail-toolbar"><span class="detail-toolbar-label">Season stats</span>${statsToggle()}</div>${statTiles(player)}`}
+        : `<div class="detail-toolbar"><span class="detail-toolbar-label">Season stats</span>${statsToggle()}${statBio(player)}</div>${statTiles(player)}`}
     `;
     const actions: string[] = [];
     if (info.pick && info.showDiscountToggle) actions.push(`<button type="button" class="btn btn-secondary btn-lg" data-toggle-discount="${slot}">${icons.tag(18)} ${info.discount > 0 ? "Remove Discount" : "Apply Discount"}</button>`);
@@ -1005,7 +1013,7 @@ function renderTeamPopup(teamId: string): string {
     .sort((a, b) => (posOrder[posOf(a.playerId) ?? "C"] ?? 9) - (posOrder[posOf(b.playerId) ?? "C"] ?? 9))
     .map((l) => `
       <tr>
-        <th scope="row" class="sticky-col"><span class="pos-tag">${posOf(l.playerId) ?? "—"}</span><span class="pop-name">${esc(l.fullName)}</span></th>
+        <th scope="row" class="sticky-col"><span class="pos-tag">${posOf(l.playerId) ?? "—"}</span>${pname(l.fullName, "pop-name", 1)}</th>
         <td>${l.gp}</td>
         <td class="pop-pts">${pg(l.pts, l.gp)}</td>
         <td>${pg(l.fgm, l.gp)}-${pg(l.fga, l.gp)}</td>
@@ -1150,7 +1158,7 @@ function renderChampionshipOverlay(): string {
       <div class="croster">
         ${POSITIONS.map((slot) => {
           const player = finalRoster[slot];
-          return `<div class="cslot"><span class="pos-tag">${slot}</span><span class="cslot-name">${player ? `${seasonLabel(player.seasonYear)} ${esc(player.fullName)}` : "Empty"}</span><em>${player ? `${player.normalizedRating} OVR` : ""}</em></div>`;
+          return `<div class="cslot"><span class="pos-tag">${slot}</span><span class="cslot-name">${player ? `<span class="cslot-season">${seasonLabel(player.seasonYear)}</span>${pname(player.fullName, "cslot-player")}` : "Empty"}</span><em>${player ? `${player.normalizedRating} OVR` : ""}</em></div>`;
         }).join("")}
       </div>
     </section>
@@ -1224,6 +1232,8 @@ function applyInert(app: HTMLElement): void {
 let lastDesktop: boolean | null = null;
 function onResize(): void {
   syncActionBarHeight();
+  const appEl = document.querySelector<HTMLElement>("#app");
+  if (appEl) fitNames(appEl);
   const desktop = window.matchMedia(DESKTOP_MQ).matches;
   if (lastDesktop !== null && desktop !== lastDesktop && state.difficultyChosen) render();
   lastDesktop = desktop;
@@ -1763,6 +1773,10 @@ function setSeedParam(seed: string): void {
   }, 1000);
 
   document.addEventListener("keydown", onKeydown);
+  document.fonts?.ready.then(() => {
+    const appEl = document.querySelector<HTMLElement>("#app");
+    if (appEl) fitNames(appEl);
+  });
   window.addEventListener("resize", onResize);
 
   render();
